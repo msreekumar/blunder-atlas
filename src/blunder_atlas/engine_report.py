@@ -34,6 +34,79 @@ def _row(b: dict) -> str:
     )
 
 
+def _motif_section(m: dict) -> list[str]:
+    parts = [
+        "<h2>Tactic motifs (missed vs allowed)</h2>",
+        f"<p class='note'>{m['candidates']} player moves lost "
+        f"≥ {m['threshold_pp']:.0f}pp win% (mistake or worse) out of "
+        f"{m['total_player_moves']} moves. {m['classified']} "
+        f"({m['classified_pct']}%) carry at least one detected motif; "
+        f"{m['other']} are 'other' — no motif detected by the board "
+        "heuristics, not proof the move was fine. Labels are heuristic, "
+        "not ground truth. Tagged counts are multi-label and can exceed "
+        "the candidate count; primary counts sum to candidates.</p>",
+    ]
+    for direction, title in (("missed", "Missed tactics (best move not played)"),
+                             ("allowed", "Allowed tactics (opponent's best reply)")):
+        rows = m[direction]
+        if not rows:
+            continue
+        parts.append(f"<h3>{title}</h3><table>")
+        parts.append(
+            "<tr><th>Motif</th><th>Tagged</th><th>Primary</th>"
+            "<th>Share of candidates</th><th>Per 100 moves</th></tr>")
+        for r in rows:
+            parts.append(
+                f"<tr><td>{html.escape(r['motif'])}</td><td>{r['tagged']}</td>"
+                f"<td>{r['primary']}</td>"
+                f"<td>{_fmt(r['share_of_candidates_pct'], '%')}</td>"
+                f"<td>{_fmt(r['per_100_moves'])}</td></tr>")
+        parts.append("</table>")
+    for key, title in (("by_phase", "Motifs by phase"),
+                       ("by_color", "Motifs by color")):
+        rows = m[key]
+        if not rows:
+            continue
+        parts.append(f"<h3>{title}</h3><table>")
+        parts.append(
+            "<tr><th>Bucket</th><th>Candidates</th><th>Classified</th>"
+            "<th>Top primary motif</th></tr>")
+        for r in rows:
+            top = r["top_primary_motif"] or "—"
+            parts.append(
+                f"<tr><td>{html.escape(r['label'])}</td>"
+                f"<td>{r['candidates']}</td>"
+                f"<td>{r['classified']} ({r['classified_pct']}%)</td>"
+                f"<td>{html.escape(top)} ({r['top_primary_count']})</td></tr>")
+        parts.append("</table>")
+    if m["examples"]:
+        parts.append("<h3>Example positions per motif (drill-ready)</h3><table>")
+        parts.append(
+            "<tr><th>Motif</th><th>Move</th><th>Played / best</th>"
+            "<th>Loss pp</th><th>Evidence</th><th>Game</th>"
+            "<th>FEN before</th></tr>")
+        for key in sorted(m["examples"]):
+            for ex in m["examples"][key]:
+                gid = ex["game_id"] or ""
+                link = (f"<a href='{html.escape(gid)}'>game</a>"
+                        if gid.startswith("http") else html.escape(gid))
+                dots = "." if ex["color"] == "white" else "..."
+                best = ex["best_san"] or ex["opp_best_san"] or "—"
+                parts.append(
+                    f"<tr><td>{html.escape(key)}</td>"
+                    f"<td>{ex['move_number']}{dots}</td>"
+                    f"<td>{html.escape(ex['played_san'])} / "
+                    f"{html.escape(best)}</td>"
+                    f"<td>{ex['win_loss_pp']}</td>"
+                    f"<td style='text-align:left'>"
+                    f"{html.escape('; '.join(ex['evidence']))}</td>"
+                    f"<td>{link}</td>"
+                    f"<td style='text-align:left;font-size:.78rem'>"
+                    f"{html.escape(ex['fen_before'])}</td></tr>")
+        parts.append("</table>")
+    return parts
+
+
 def render_engine_html(summary: dict, player_label: str) -> str:
     cache = summary["cache"]
     parts = [
@@ -76,11 +149,14 @@ def render_engine_html(summary: dict, player_label: str) -> str:
         )
         parts.extend(_row(b) for b in buckets)
         parts.append("</table>")
+    if summary.get("motifs"):
+        parts.extend(_motif_section(summary["motifs"]))
     if summary["worst_blunders"]:
         parts.append("<h2>Worst moves by win% loss</h2><table>")
         parts.append(
             "<tr><th>Move</th><th>Phase</th><th>Win% before → after</th>"
-            "<th>Loss pp</th><th>Clock</th><th>Game</th><th>FEN before</th></tr>"
+            "<th>Loss pp</th><th>Motif</th><th>Clock</th><th>Game</th>"
+            "<th>FEN before</th></tr>"
         )
         for r in summary["worst_blunders"]:
             clock = "—" if r["clock_s"] is None else f"{r['clock_s']:.0f}s"
@@ -92,7 +168,11 @@ def render_engine_html(summary: dict, player_label: str) -> str:
                 f"<tr><td>{r['move_number']}{dots} {html.escape(r['san'])}</td>"
                 f"<td>{r['phase']}</td>"
                 f"<td>{r['win_before']} → {r['win_after']}</td>"
-                f"<td>{r['win_loss_pp']}</td><td>{clock}</td><td>{link}</td>"
+                f"<td>{r['win_loss_pp']}</td>"
+                f"<td>{html.escape(r.get('primary_motif') or '—')}"
+                + (f" ({html.escape(r['primary_direction'])})"
+                   if r.get("primary_direction") else "")
+                + f"</td><td>{clock}</td><td>{link}</td>"
                 f"<td style='text-align:left;font-size:.78rem'>"
                 f"{html.escape(r['fen_before'])}</td></tr>"
             )

@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--refresh", action="store_true",
                    help="ignore the local Chess.com API cache")
     e.add_argument("--out", default="reports/engine.html")
+    e.add_argument("--motifs", action="store_true",
+                   help="classify mistake/blunder motifs (missed vs allowed "
+                        "tactics) and add them to the report")
+    e.add_argument("--motif-threshold", type=float, default=10.0,
+                   help="win%% loss threshold for motif classification "
+                        "(default 10 = mistake and above)")
     s = sub.add_parser("serve", help="run the local web app (needs [web] extra)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
@@ -158,6 +164,8 @@ def _engine(args) -> int:
             progress=lambda i, n, g: print(
                 f"[{i}/{n}] {g.game_id or g.opponent} "
                 f"(cache {cache.hits} hits / {cache.misses} misses)"),
+            motifs=args.motifs,
+            motif_threshold_pp=args.motif_threshold,
         )
     finally:
         evaluator.close()
@@ -178,6 +186,19 @@ def _engine(args) -> int:
         f"{overall['blunders_per_100']} · cache hit rate "
         f"{summary['cache']['hit_rate_pct']}%"
     )
+    if "motifs" in summary:
+        m = summary["motifs"]
+        print(
+            f"motifs: {m['candidates']} moves >= {m['threshold_pp']:.0f}pp "
+            f"win% loss · {m['classified_pct']}% classified · "
+            f"{m['other']} other"
+        )
+        for direction in ("missed", "allowed"):
+            top = ", ".join(
+                f"{row['motif']} {row['tagged']}"
+                for row in m[direction][:4] if row["motif"] != "other")
+            if top:
+                print(f"  {direction}: {top}")
     print(f"report: {out}\njson:   {json_path}")
     return 0
 

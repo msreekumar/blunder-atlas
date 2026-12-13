@@ -56,6 +56,7 @@ class EvalScore:
 
     cp: int | None = None
     mate: int | None = None  # moves to mate; negative = White gets mated
+    best_move_uci: str | None = None  # engine's best move for side to move
 
     def cp_capped(self) -> int:
         if self.mate is not None:
@@ -68,6 +69,7 @@ class EvalScore:
         return EvalScore(
             cp=None if self.cp is None else -self.cp,
             mate=None if self.mate is None else -self.mate,
+            best_move_uci=self.best_move_uci,
         )
 
 
@@ -164,27 +166,34 @@ class EvalCache:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS evals ("
             "fen TEXT NOT NULL, settings TEXT NOT NULL, cp INTEGER, "
-            "mate INTEGER, PRIMARY KEY (fen, settings))"
+            "mate INTEGER, best_move TEXT, PRIMARY KEY (fen, settings))"
         )
+        # Pre-v0.3 caches lack best_move; add it (old rows keep NULL and
+        # are re-evaluated on demand when a best move is needed).
+        cols = {row[1] for row in
+                self.db.execute("PRAGMA table_info(evals)")}
+        if "best_move" not in cols:
+            self.db.execute("ALTER TABLE evals ADD COLUMN best_move TEXT")
         self.db.commit()
         self.hits = 0
         self.misses = 0
 
     def get(self, fen: str, settings: str) -> EvalScore | None:
         row = self.db.execute(
-            "SELECT cp, mate FROM evals WHERE fen=? AND settings=?",
+            "SELECT cp, mate, best_move FROM evals "
+            "WHERE fen=? AND settings=?",
             (fen, settings),
         ).fetchone()
         if row is None:
             self.misses += 1
             return None
         self.hits += 1
-        return EvalScore(cp=row[0], mate=row[1])
+        return EvalScore(cp=row[0], mate=row[1], best_move_uci=row[2])
 
     def put(self, fen: str, settings: str, score: EvalScore) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO evals VALUES (?,?,?,?)",
-            (fen, settings, score.cp, score.mate),
+            "INSERT OR REPLACE INTO evals VALUES (?,?,?,?,?)",
+            (fen, settings, score.cp, score.mate, score.best_move_uci),
         )
 
     def commit(self) -> None:
@@ -254,9 +263,11 @@ class StockfishEvaluator:
         )
         info = self.engine.analyse(board, limit)
         score = info["score"].white()
+        pv = info.get("pv") or []
+        best = pv[0].uci() if pv else None
         if score.is_mate():
-            return EvalScore(mate=score.mate())
-        return EvalScore(cp=score.score())
+            return EvalScore(mate=score.mate(), best_move_uci=best)
+        return EvalScore(cp=score.score(), best_move_uci=best)
 
     def close(self) -> None:
         self.engine.quit()
@@ -285,6 +296,12 @@ class MoveRecord:
     daypart: str | None
     result: str
     fen_before: str
+    fen_after: str = ""
+    best_move_uci: str | None = None
+    best_move_san: str | None = None
+    opp_best_uci: str | None = None
+    opp_best_san: str | None = None
+    opp_played_san: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -366,9 +383,12 @@ def analyze_game(
     player_evals_cp = [prev_score.for_color(game.color).cp_capped()]
     records: list[MoveRecord] = []
     prev_own_clock: float | None = None
+    plies = []
     node = parsed
     while node.variations:
         node = node.variation(0)
+        plies.append(node)
+    for ply_index, node in enumerate(plies):
         move = node.move
         mover_white = board.turn
         san = board.san(move)
@@ -376,6 +396,7 @@ def analyze_game(
         move_number = board.fullmove_number
         phase = phase_of(board, move_number)
         board.push(move)
+        fen_after = board.fen()
         score = evaluate(board)
         player_evals_cp.append(score.for_color(game.color).cp_capped())
         if mover_white == player_white:
@@ -395,6 +416,16 @@ def analyze_game(
                 time_spent = round(spent, 1) if spent >= 0 else None
             if clock_s is not None:
                 prev_own_clock = clock_s
+            def _san_of(uci, fen):
+                if not uci:
+                    return None
+                b = chess.Board(fen)
+                return b.san(chess.Move.from_uci(uci))
+
+            opp_played_san = None
+            if ply_index + 1 < len(plies):
+                opp_board = chess.Board(fen_after)
+                opp_played_san = opp_board.san(plies[ply_index + 1].move)
             records.append(MoveRecord(
                 game_id=game.game_id,
                 move_number=move_number,
@@ -407,7 +438,7 @@ def analyze_game(
                 mate_after=after.mate,
                 win_before=round(win_before, 1),
                 win_after=round(win_after, 1),
-                win_loss_pp=round(win_loss, 1),
+                win_loss_pp=round(win_loss, 2),
                 cp_loss=max(0, before.cp_capped() - after.cp_capped()),
                 classification=classify(win_loss),
                 clock_s=clock_s,
@@ -417,6 +448,12 @@ def analyze_game(
                 daypart=local_daypart,
                 result=game.result,
                 fen_before=fen_before,
+                fen_after=fen_after,
+                best_move_uci=prev_score.best_move_uci,
+                best_move_san=_san_of(prev_score.best_move_uci, fen_before),
+                opp_best_uci=score.best_move_uci,
+                opp_best_san=_san_of(score.best_move_uci, fen_after),
+                opp_played_san=opp_played_san,
             ))
         prev_score = score
 
@@ -481,6 +518,8 @@ def analyze_games(
     tz_name: str = "America/Los_Angeles",
     min_opening_moves: int = 100,
     progress: Callable[[int, int, Game], None] | None = None,
+    motifs: bool = False,
+    motif_threshold_pp: float = 10.0,
 ) -> dict:
     tz = ZoneInfo(tz_name)
     all_records: list[MoveRecord] = []
@@ -514,6 +553,30 @@ def analyze_games(
         }
 
     worst = sorted(all_records, key=lambda r: -r.win_loss_pp)[:20]
+    worst_entries = [r.to_dict() for r in worst]
+    motif_summary = None
+    if motifs:
+        from .motifs import (classify_records, ensure_best_moves,
+                             summarize_motifs)
+
+        candidates = [r for r in all_records
+                      if r.win_loss_pp >= motif_threshold_pp]
+        stage_cache = ensure_best_moves(candidates, evaluator, cache,
+                                        settings_key)
+        classified = classify_records(all_records,
+                                      threshold_pp=motif_threshold_pp)
+        motif_summary = summarize_motifs(classified, len(all_records),
+                                         threshold_pp=motif_threshold_pp)
+        motif_summary["best_move_cache"] = stage_cache
+        motif_summary["moves"] = classified
+        by_key = {(c["game_id"], c["move_number"], c["color"]): c
+                  for c in classified}
+        for entry in worst_entries:
+            match = by_key.get((entry["game_id"], entry["move_number"],
+                                entry["color"]))
+            if match:
+                entry["primary_motif"] = match["primary_motif"]
+                entry["primary_direction"] = match["primary_direction"]
     return {
         "timezone": tz_name,
         "engine": getattr(evaluator, "name", "unknown"),
@@ -548,5 +611,6 @@ def analyze_games(
         },
         "conversion": rate("reached_winning"),
         "save": rate("reached_losing"),
-        "worst_blunders": [r.to_dict() for r in worst],
+        "worst_blunders": worst_entries,
+        **({"motifs": motif_summary} if motif_summary is not None else {}),
     }

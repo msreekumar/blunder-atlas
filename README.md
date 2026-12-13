@@ -10,7 +10,7 @@ samples instead of headlining them, and labels correlations as correlations.
 ## Live demo
 
 **[msreekumar.github.io/blunder-atlas](https://msreekumar.github.io/blunder-atlas/)**
-— live once this repo is public and GitHub Pages is enabled
+— live demo, no install needed
 (Settings → Pages → deploy from `main`, `/docs` folder).
 
 Enter any Chess.com username and get the full dashboard. There is no
@@ -21,13 +21,22 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.2.1 (Layer 0 metadata + Layer 1 engine, local)
+## Status: v0.3.0 (Layer 0 metadata + Layer 1 engine + Layer 2 motifs, local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
+- **Tactic motifs (v0.3, local)**: every mistake/blunder is classified
+  in both directions — the tactic you *missed* (engine best move not
+  played) and the tactic you *allowed* (opponent's best reply):
+  hanging piece, fork, pin, skewer, discovered attack, back-rank mate,
+  missed/allowed mate, trapped piece, overloaded defender, or an
+  honest "other". Counts and rates per 100 moves by direction, phase,
+  and color, with example positions (FEN + game link) ready to become
+  drills. Labels are heuristic board geometry, not ground truth, and
+  the unclassified share is reported, not hidden.
 - **Engine analysis (v0.2, local)**: Stockfish via python-chess UCI
   evaluates a chosen subset of games position by position, with a
   persistent eval cache so re-runs are incremental. Per-move win% loss,
@@ -133,6 +142,41 @@ What it measures, with definitions stated in the report itself:
 - PGN legality is validated ply by ply; games that fail are reported
   with reasons, never guessed
 
+## Tactic motifs (v0.3)
+
+Add `--motifs` to the engine command:
+
+```bash
+blunder-atlas engine --username YourChessComName --months 3 \
+    --time-class rapid --max-games 300 --motifs \
+    --out reports/engine.html
+# --motif-threshold 20 classifies blunders only (default 10 = mistake+)
+```
+
+Every player move losing at least the threshold in win% is classified
+in both directions. **Missed**: the engine's best move in the position
+before your move was a tactic you didn't play. **Allowed**: the
+opponent's best reply was a tactic your move made possible. A move can
+carry several tags; a primary motif is picked by a documented priority
+(back-rank mate > mate > hanging piece > fork > discovered attack >
+skewer > pin > trapped piece > overloaded defender > other), and every
+tag carries evidence — the pieces and squares involved.
+
+Detection is board geometry on the best move / best reply: attackers
+and defenders, SEE-style capture accounting, pins, rays. Two fallbacks
+apply when a direction otherwise has no tag: a capturable hanging
+piece (SEE ≥ 200cp) and engine mate scores. Deflection is not
+implemented — it isn't cleanly detectable this way, so we skip it
+rather than guess.
+
+Honest limits: these are heuristic labels, not ground truth. A quiet
+best move that *prepares* a tactic, or a tactic whose point is two
+moves deep, usually lands in "other" — and that share is reported.
+Tagged counts are multi-label and can exceed the candidate count;
+primary counts sum to the candidate count per direction. Best moves
+are stored in the eval cache; pre-v0.3 cache entries are re-evaluated
+once, only for the positions that need a best move.
+
 ## Architecture
 
 ```
@@ -142,6 +186,7 @@ src/blunder_atlas/
   pgn.py       PGN header/movetext parsing, skip reasons, never guesses
   metrics.py   buckets, Wilson CIs, sessions, tilt
   engine.py    Stockfish UCI, eval cache, per-move classification
+  motifs.py    Layer-2 tactic-motif classifier (missed vs allowed)
   engine_report.py  Layer-1 HTML report
   report.py    self-contained HTML report
   web.py       FastAPI app (optional [web] extra) + JSON API
@@ -182,16 +227,14 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 
 ## Roadmap
 
-- **v0.3** — Tactic-motif classifier: hanging piece, fork, pin, discovered
-  attack, back-rank, missed mate — counted across your games, with the
-  actual positions linked.
 - **v0.4** — Board viewer for motif examples in the dashboard.
-- **v0.5** — Drills generated from your own missed tactics; Lichess import.
+- **v0.5** — Drills generated from your own missed/allowed tactic
+  positions; spaced repetition by motif; Lichess import.
 
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
-the server-free public demo in v0.1.2, and the engine layer in v0.2.
-The hosted demo is Layer-0 only; Stockfish WASM in the browser is a
-possible future step.)
+the server-free public demo in v0.1.2, the engine layer in v0.2, and
+the motif classifier in v0.3. The hosted demo is Layer-0 only;
+Stockfish WASM in the browser is a possible future step.)
 
 ## License
 

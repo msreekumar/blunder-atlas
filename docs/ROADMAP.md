@@ -49,15 +49,30 @@
 - Hosted Pages demo remains Layer-0 only; engine runs locally
   (browser Stockfish WASM is future work)
 
-## v0.3 — Missed-tactic motifs (Layer 2)
-- Classify missed opportunities: hanging piece, fork, pin, skewer,
-  discovered attack, back-rank mate, missed mate, trapped piece
-- Motif frequency with clock/phase context, linked to the actual positions
+## v0.3 — Tactic motifs (Layer 2, shipped)
+- Classify every mistake/blunder (win% loss threshold, default ≥10pp)
+  in both directions: missed tactic (engine best move not played) and
+  allowed tactic (opponent's best reply)
+- Motifs: hanging piece, fork, pin, skewer, discovered attack,
+  back-rank mate, missed/allowed mate, trapped piece, overloaded
+  defender, honest "other"; multi-tag with documented primary priority
+  and per-tag evidence (pieces/squares)
+- Counts/rates per 100 moves and share of candidates by direction,
+  phase, and color; example positions per motif (FEN + game link)
+  ready to become drills
+- Best moves stored in the eval cache; pre-v0.3 entries re-evaluated
+  once, only for candidate positions
+- Heuristic labels, stated as such; unclassified share reported.
+  Deflection skipped rather than guessed
 
 ## v0.4 — Board viewer
 - Board viewer for motif examples in the web dashboard
   (the dashboard shipped in v0.1.1, the public demo in v0.1.2)
 
 ## v0.5 — Drills
-- Puzzles generated from your own missed-tactic positions
+- Puzzles generated from your own missed/allowed tactic positions
 - Spaced repetition tracked by motif; Lichess import
+
+## Future — browser engine
+- Stockfish WASM in the hosted demo so the public page gets engine +
+  motif analysis without a server (chosen after motifs, Dec 2026)
