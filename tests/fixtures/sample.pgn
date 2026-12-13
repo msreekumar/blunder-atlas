@@ -1,0 +1,36 @@
+[Event "Synthetic"]
+[Site "Test"]
+[UTCDate "2026.01.01"]
+[UTCTime "20:00:00"]
+[White "Ada Example"]
+[Black "Opponent One"]
+[Result "1-0"]
+[WhiteElo "1800"]
+[BlackElo "1750"]
+[ECO "B12"]
+[Opening "Caro-Kann Defense"]
+[TimeControl "600"]
+
+1. e4 c6 2. d4 d5 1-0
+
+[Event "Synthetic"]
+[Date "2026.01.02"]
+[White "Opponent Two"]
+[Black "Ada Example"]
+[Result "1/2-1/2"]
+
+1. d4 d5 2. c4 e6 1/2-1/2
+
+[Event "Synthetic"]
+[White "Someone Else"]
+[Black "Opponent Three"]
+[Result "0-1"]
+
+1. e4 e5 0-1
+
+[Event "Synthetic"]
+[White "Ada Example"]
+[Black "Opponent Four"]
+[Result "*"]
+
+1. e4 e5 *
