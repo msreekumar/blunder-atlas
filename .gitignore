@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+# Personal data: raw games, API caches, generated reports
+data/
+reports/
+*.pgn
+!tests/fixtures/*.pgn
