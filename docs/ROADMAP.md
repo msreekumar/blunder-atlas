@@ -18,6 +18,18 @@
   input validation, local-first with no auth
 - README flow + report previews (SVG, rendered from real aggregate data)
 
+## v0.1.2 — Public GitHub Pages demo (built; live when repo is public)
+- Static, server-free demo in `docs/`: enter a Chess.com username and the
+  browser fetches public archives directly from the Chess.com API
+  (serial, with progress), analyzes locally, stores nothing
+- JavaScript port of normalization + metrics, verified for exact parity
+  against the Python report on a real 4,090-game dataset (all sections
+  identical); Node test suite in `tests/js/`
+- Same dashboard as the local web app; privacy note and repo link on page
+- `docs/LAUNCH.md`: go-public checklist and LinkedIn launch draft
+- The hosted demo is the showcase link; the local FastAPI app remains
+  the development environment
+
 ## v0.2 — Engine analysis (Layer 1)
 - Local Stockfish via python-chess UCI; optional Lichess cloud-eval cache lookup
 - Per-move eval, win% loss, blunder/mistake/inaccuracy classification
@@ -30,10 +42,9 @@
   discovered attack, back-rank mate, missed mate, trapped piece
 - Motif frequency with clock/phase context, linked to the actual positions
 
-## v0.4 — Board viewer + public demo
+## v0.4 — Board viewer
 - Board viewer for motif examples in the web dashboard
-  (the dashboard itself shipped early, in v0.1.1)
-- Public demo with sample data
+  (the dashboard shipped in v0.1.1, the public demo in v0.1.2)
 
 ## v0.5 — Drills
 - Puzzles generated from your own missed-tactic positions

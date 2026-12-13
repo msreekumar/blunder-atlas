@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blunder Atlas — honest chess patterns</title>
+<meta name="description" content="Enter a Chess.com username and see where you're strong, what you keep missing, and when you play your worst chess — with sample sizes and confidence intervals. Runs entirely in your browser.">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <p class="eyebrow">♞ Blunder Atlas</p>
+    <h1>Where do you play your worst chess?</h1>
+    <p class="lede">Enter a Chess.com username. Your browser fetches the
+    public game archives and shows score patterns by time of day, opening,
+    color, session and tilt — every number with its sample size and a 95%
+    confidence interval. Correlations labeled as correlations.</p>
+    <form id="analyze-form" novalidate>
+      <div class="field grow">
+        <label for="username">Chess.com username</label>
+        <input id="username" name="username" type="text" required
+               autocomplete="off" autocapitalize="none" spellcheck="false"
+               placeholder="e.g. hikaru" maxlength="25">
+      </div>
+      <div class="field">
+        <label for="months">Period</label>
+        <select id="months" name="months">
+          <option value="3">Last 3 months</option>
+          <option value="6">Last 6 months</option>
+          <option value="12" selected>Last 12 months</option>
+          <option value="24">Last 24 months</option>
+          <option value="">All history</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="tz">Timezone</label>
+        <select id="tz" name="tz">
+          <option value="__local">My browser's timezone</option>
+          <option value="America/Los_Angeles" selected>Los Angeles</option>
+          <option value="America/Denver">Denver</option>
+          <option value="America/Chicago">Chicago</option>
+          <option value="America/New_York">New York</option>
+          <option value="UTC">UTC</option>
+          <option value="Europe/London">London</option>
+          <option value="Europe/Berlin">Berlin</option>
+          <option value="Asia/Kolkata">Kolkata</option>
+          <option value="Asia/Singapore">Singapore</option>
+          <option value="Australia/Sydney">Sydney</option>
+        </select>
+      </div>
+      <button id="submit" type="submit">Analyze</button>
+    </form>
+    <p class="hint">🔒 Privacy: games are fetched directly from Chess.com
+    to your browser and analyzed on this page. Nothing is sent to or
+    stored by this site — there is no server. Public data only, no login.
+    Long histories fetch month by month, so “all history” can take a
+    while.</p>
+  </div>
+</header>
+
+<main id="main" aria-live="polite">
+  <section id="status" class="status hidden" role="status">
+    <div class="progress-track" aria-hidden="true">
+      <div id="progress-bar" class="progress-bar"></div>
+    </div>
+    <span id="progress-label">Fetching…</span>
+  </section>
+  <section id="error" class="error hidden" role="alert"></section>
+  <section id="dashboard" class="hidden"></section>
+  <section id="empty" class="empty">
+    <div class="empty-grid">
+      <article><h2>🕐 Time of day</h2><p>Score by hour and daypart,
+        checked against Elo expectation so opponent strength and format
+        mix don't fake a finding.</p></article>
+      <article><h2>♟ Openings</h2><p>Best and worst openings with at
+        least 20 games — sample size and confidence interval on every
+        line, small samples flagged.</p></article>
+      <article><h2>🔥 Tilt &amp; sessions</h2><p>How you score after a
+        loss, and whether game five of a sitting is worse than game
+        one.</p></article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Blunder Atlas v0.1.2 · Layer 0 metadata analysis (engine layer
+  coming) · Score% counts win = 1, draw = 0.5 · Intervals are Wilson
+  95% CIs · ⚠ = small sample, treat as noise ·
+  <a href="https://github.com/msreekumar/blunder-atlas">Source on GitHub</a></p>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

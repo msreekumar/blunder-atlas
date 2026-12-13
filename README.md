@@ -7,17 +7,32 @@ Most chess stats pages show bare percentages. Blunder Atlas shows every
 number with its sample size and a 95% confidence interval, flags small
 samples instead of headlining them, and labels correlations as correlations.
 
-## Status: v0.1.1 (Layer 0 — metadata, no engine yet)
+## Live demo
+
+**[msreekumar.github.io/blunder-atlas](https://msreekumar.github.io/blunder-atlas/)**
+— live once this repo is public and GitHub Pages is enabled
+(Settings → Pages → deploy from `main`, `/docs` folder).
+
+Enter any Chess.com username and get the full dashboard. There is no
+server behind it: your browser fetches that player's public archives
+directly from the Chess.com Published-Data API (which sends CORS
+headers), analyzes them on the page with a JavaScript port of the Python
+metrics core, and stores nothing. The JS port is verified for exact
+parity against the Python report on a real 4,090-game dataset — every
+section identical.
+
+## Status: v0.1.2 (Layer 0 — metadata, no engine yet)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
-- **Web app**: open it, type a Chess.com username, pick a period and
-  timezone, and get a dashboard — KPI cards, daypart score vs Elo
-  expectation, score by hour, best/leaking openings, color and time
-  class, tilt and session patterns, termination breakdown.
+- **Web app + static demo**: open it, type a Chess.com username, pick a
+  period and timezone, and get a dashboard — KPI cards, daypart score vs
+  Elo expectation, score by hour, best/leaking openings, color and time
+  class, tilt and session patterns, termination breakdown. Runs locally
+  via FastAPI, or server-free as a GitHub Pages site from `docs/`.
 - **Ingest** from the Chess.com Published-Data API (public, read-only, no
   key, serial requests, local cache) and from PGN files (OTB scoresheets,
   Lichess exports, anything with headers).
@@ -79,9 +94,24 @@ src/blunder_atlas/
   cli.py       argparse CLI (analyze + serve)
 ```
 
+```
+docs/                  GitHub Pages demo (static, server-free)
+  index.html app.css   same dashboard design as the local web app
+  app.js               browser fetch + JS port of normalization/metrics
+  LAUNCH.md            go-public checklist + LinkedIn draft
+```
+
 Python core, stdlib + `requests`; the web app adds FastAPI/uvicorn as an
 optional extra, and the CLI keeps working without them. Tests use
 synthetic fixtures only — no network, no real games.
+
+Development:
+
+```bash
+pip install -e ".[dev]"
+pytest -q                       # Python suite (also what CI runs)
+node --test "tests/js/*.test.mjs"   # JS demo port suite
+```
 
 ## Honest-statistics notes
 
@@ -102,10 +132,11 @@ synthetic fixtures only — no network, no real games.
 - **v0.3** — Tactic-motif classifier: hanging piece, fork, pin, discovered
   attack, back-rank, missed mate — counted across your games, with the
   actual positions linked.
-- **v0.4** — Board viewer for motif examples, public demo on sample data.
+- **v0.4** — Board viewer for motif examples in the dashboard.
 - **v0.5** — Drills generated from your own missed tactics; Lichess import.
 
-(The web dashboard originally planned for v0.4 shipped early in v0.1.1.)
+(The web dashboard originally planned for v0.4 shipped early in v0.1.1,
+and the server-free public demo in v0.1.2.)
 
 ## License
 
