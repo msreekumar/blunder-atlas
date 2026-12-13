@@ -9,6 +9,15 @@
   so time-of-day findings are checked against opponent strength and format mix
 - Self-contained HTML report + JSON summary
 
+## v0.1.1 — Web app (shipped)
+- FastAPI app as optional `[web]` extra; `blunder-atlas serve` runs it locally
+- Enter a Chess.com username, period, and timezone; get a dashboard:
+  KPI cards, daypart residual chart, score by hour, best/leaking
+  openings, color/time class, tilt/session, termination
+- Self-contained static UI (no CDN assets), clean JSON errors,
+  input validation, local-first with no auth
+- README flow + report previews (SVG, rendered from real aggregate data)
+
 ## v0.2 — Engine analysis (Layer 1)
 - Local Stockfish via python-chess UCI; optional Lichess cloud-eval cache lookup
 - Per-move eval, win% loss, blunder/mistake/inaccuracy classification
@@ -21,8 +30,9 @@
   discovered attack, back-rank mate, missed mate, trapped piece
 - Motif frequency with clock/phase context, linked to the actual positions
 
-## v0.4 — Dashboard
-- FastAPI backend, React dashboard, board viewer for motif examples
+## v0.4 — Board viewer + public demo
+- Board viewer for motif examples in the web dashboard
+  (the dashboard itself shipped early, in v0.1.1)
 - Public demo with sample data
 
 ## v0.5 — Drills

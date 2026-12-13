@@ -7,10 +7,17 @@ Most chess stats pages show bare percentages. Blunder Atlas shows every
 number with its sample size and a 95% confidence interval, flags small
 samples instead of headlining them, and labels correlations as correlations.
 
-## Status: v0.1 (Layer 0 — metadata, no engine yet)
+## Status: v0.1.1 (Layer 0 — metadata, no engine yet)
+
+![How Blunder Atlas works: enter a username, fetch public archives,
+analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
+- **Web app**: open it, type a Chess.com username, pick a period and
+  timezone, and get a dashboard — KPI cards, daypart score vs Elo
+  expectation, score by hour, best/leaking openings, color and time
+  class, tilt and session patterns, termination breakdown.
 - **Ingest** from the Chess.com Published-Data API (public, read-only, no
   key, serial requests, local cache) and from PGN files (OTB scoresheets,
   Lichess exports, anything with headers).
@@ -25,7 +32,26 @@ Working now:
 - **Report**: self-contained HTML (inline CSS, no external assets) plus a
   JSON summary with the same numbers.
 
-## Quick start
+## Quick start — web app
+
+```bash
+pip install "blunder-atlas[web]"   # or: pip install -e ".[web]" from a checkout
+blunder-atlas serve
+```
+
+Then open <http://127.0.0.1:8000>, enter a Chess.com username, choose a
+period (3/6/12/24 months or all history) and your timezone, and hit
+**Analyze**. First run fetches that player's public monthly archives
+serially and caches them under `data/cache/`; repeats are fast.
+
+![Report preview rendered from a real 12-month aggregate: KPI cards,
+daypart residuals vs Elo expectation, best and leaking openings](docs/preview-report.svg)
+
+The web app has no auth and is local-first by design. Don't expose it
+publicly without adding rate limiting — every analysis can trigger
+requests to the Chess.com public API, and upstream courtesy applies.
+
+## Quick start — CLI
 
 ```bash
 pip install -e .
@@ -48,11 +74,14 @@ src/blunder_atlas/
   pgn.py       PGN header/movetext parsing, skip reasons, never guesses
   metrics.py   buckets, Wilson CIs, sessions, tilt
   report.py    self-contained HTML report
-  cli.py       argparse CLI
+  web.py       FastAPI app (optional [web] extra) + JSON API
+  static/      dashboard UI (HTML/CSS/JS, no external assets)
+  cli.py       argparse CLI (analyze + serve)
 ```
 
-Python core, stdlib + `requests`. Tests use synthetic fixtures only — no
-network, no real games.
+Python core, stdlib + `requests`; the web app adds FastAPI/uvicorn as an
+optional extra, and the CLI keeps working without them. Tests use
+synthetic fixtures only — no network, no real games.
 
 ## Honest-statistics notes
 
@@ -73,8 +102,10 @@ network, no real games.
 - **v0.3** — Tactic-motif classifier: hanging piece, fork, pin, discovered
   attack, back-rank, missed mate — counted across your games, with the
   actual positions linked.
-- **v0.4** — Web dashboard + board viewer, public demo on sample data.
+- **v0.4** — Board viewer for motif examples, public demo on sample data.
 - **v0.5** — Drills generated from your own missed tactics; Lichess import.
+
+(The web dashboard originally planned for v0.4 shipped early in v0.1.1.)
 
 ## License
 

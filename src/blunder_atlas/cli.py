@@ -29,11 +29,34 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--refresh", action="store_true",
                    help="ignore the local API cache")
     a.add_argument("--out", default="reports/report.html")
+    s = sub.add_parser("serve", help="run the local web app (needs [web] extra)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--cache-dir", default="data/cache")
     return p
+
+
+def _serve(args: argparse.Namespace) -> int:
+    try:
+        import uvicorn
+
+        from .web import create_app
+    except ImportError:
+        print(
+            'error: web app needs the optional dependencies — '
+            'install with: pip install "blunder-atlas[web]"',
+            file=sys.stderr,
+        )
+        return 2
+    print(f"Blunder Atlas web app: http://{args.host}:{args.port}  (Ctrl+C to stop)")
+    uvicorn.run(create_app(cache_dir=args.cache_dir), host=args.host, port=args.port)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "serve":
+        return _serve(args)
     if args.command != "analyze":
         return 2
     if not args.username and not args.pgn:

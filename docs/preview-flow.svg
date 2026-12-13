@@ -1,0 +1,25 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='400' viewBox='0 0 1200 400'>
+<rect width='1200' height='400' fill='#14110d'/>
+<text x='48' y='56' font-family='system-ui,sans-serif' font-size='28' font-weight='800' fill='#f2ead9'>♞ Blunder Atlas — how it works</text>
+<text x='48' y='84' font-family='system-ui,sans-serif' font-size='16' fill='#b8ab90'>pip install "blunder-atlas[web]"  →  blunder-atlas serve  →  http://127.0.0.1:8000</text>
+<rect x='48' y='130' width='242' height='150' rx='16' fill='#282118' stroke='#3a3122'/>
+<text x='70' y='172' font-family='system-ui,sans-serif' font-size='19' font-weight='700' fill='#d9a441'>1 · Enter username</text>
+<text x='70' y='206' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>Chess.com name +</text>
+<text x='70' y='232' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>period + timezone</text>
+<text x='300' y='216' font-family='system-ui,sans-serif' font-size='30' fill='#d9a441'>→</text>
+<rect x='330' y='130' width='242' height='150' rx='16' fill='#282118' stroke='#3a3122'/>
+<text x='352' y='172' font-family='system-ui,sans-serif' font-size='19' font-weight='700' fill='#d9a441'>2 · Fetch archives</text>
+<text x='352' y='206' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>Public API, serial</text>
+<text x='352' y='232' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>requests, local cache</text>
+<text x='582' y='216' font-family='system-ui,sans-serif' font-size='30' fill='#d9a441'>→</text>
+<rect x='612' y='130' width='242' height='150' rx='16' fill='#282118' stroke='#3a3122'/>
+<text x='634' y='172' font-family='system-ui,sans-serif' font-size='19' font-weight='700' fill='#d9a441'>3 · Analyze patterns</text>
+<text x='634' y='206' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>n + 95% CI on every</text>
+<text x='634' y='232' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>bucket, Elo residuals</text>
+<text x='864' y='216' font-family='system-ui,sans-serif' font-size='30' fill='#d9a441'>→</text>
+<rect x='894' y='130' width='242' height='150' rx='16' fill='#282118' stroke='#3a3122'/>
+<text x='916' y='172' font-family='system-ui,sans-serif' font-size='19' font-weight='700' fill='#d9a441'>4 · Dashboard</text>
+<text x='916' y='206' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>KPIs, daypart chart,</text>
+<text x='916' y='232' font-family='system-ui,sans-serif' font-size='16' fill='#f2ead9'>openings, tilt, sessions</text>
+<text x='48' y='336' font-family='system-ui,sans-serif' font-size='14' fill='#b8ab90'>Flow preview (diagram, not a screenshot) · public data only, no login · your games stay in your local cache</text>
+</svg>

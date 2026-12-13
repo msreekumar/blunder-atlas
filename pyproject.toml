@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blunder-atlas"
-version = "0.1.0"
+version = "0.1.1"
 description = "Analyze your chess games: strengths, recurring mistakes, and honest correlations."
 readme = "README.md"
 license = { text = "MIT" }
@@ -12,13 +12,17 @@ requires-python = ">=3.10"
 dependencies = ["requests>=2.31"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+web = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8", "httpx>=0.27", "fastapi>=0.110", "uvicorn>=0.29"]
 
 [project.scripts]
 blunder-atlas = "blunder_atlas.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+blunder_atlas = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
