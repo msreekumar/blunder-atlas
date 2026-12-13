@@ -63,7 +63,11 @@ def create_app(cache_dir: str | Path = "data/cache") -> FastAPI:
         try:
             ZoneInfo(tz_name)
         except (ZoneInfoNotFoundError, ValueError):
-            return _error(422, f"Unknown timezone: {tz_name!r}.")
+            return _error(
+                422,
+                f"Unknown timezone: {tz_name!r}. On Windows this usually "
+                "means the tzdata package is missing: pip install tzdata",
+            )
 
         try:
             games, skipped = fetch_games(

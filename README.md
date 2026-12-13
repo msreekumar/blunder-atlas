@@ -21,7 +21,7 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.2.0 (Layer 0 metadata + Layer 1 engine, local)
+## Status: v0.2.1 (Layer 0 metadata + Layer 1 engine, local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
@@ -75,6 +75,11 @@ daypart residuals vs Elo expectation, best and leaking openings](docs/preview-re
 The web app has no auth and is local-first by design. Don't expose it
 publicly without adding rate limiting — every analysis can trigger
 requests to the Chess.com public API, and upstream courtesy applies.
+
+> **Windows note:** Windows has no system IANA timezone database, so
+> Python's `zoneinfo` needs the `tzdata` package (installed automatically
+> as a dependency on Windows since v0.2.1). If you see "Unknown
+> timezone" on an older checkout, run `pip install tzdata` and restart.
 
 ## Quick start — CLI
 
