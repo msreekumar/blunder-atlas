@@ -155,6 +155,7 @@ def normalize_game(raw: dict, username: str) -> tuple[Game | None, str | None]:
             opponent_accuracy=accuracies.get(
                 "black" if color == "white" else "white"
             ),
+            pgn=pgn_text or None,
         ),
         None,
     )

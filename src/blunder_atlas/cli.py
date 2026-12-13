@@ -29,6 +29,31 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--refresh", action="store_true",
                    help="ignore the local API cache")
     a.add_argument("--out", default="reports/report.html")
+    e = sub.add_parser("engine", help="Layer-1 Stockfish analysis (needs [engine] extra + Stockfish binary)")
+    e.add_argument("--username", help="Chess.com username (public API)")
+    e.add_argument("--months", type=int, default=None,
+                   help="most recent N monthly archives (default: all)")
+    e.add_argument("--pgn", action="append", default=[],
+                   help="PGN file to include (repeatable)")
+    e.add_argument("--player", help="player name for PGN matching "
+                                     "(default: --username)")
+    e.add_argument("--time-class", help="only this time class (rapid/blitz/bullet/...)")
+    e.add_argument("--max-games", type=int, default=None,
+                   help="analyze only the most recent N games after filtering")
+    e.add_argument("--nodes", type=int, default=50000,
+                   help="Stockfish node limit per position (default 50000)")
+    e.add_argument("--depth", type=int, default=None,
+                   help="use a depth limit instead of nodes")
+    e.add_argument("--threads", type=int, default=2)
+    e.add_argument("--hash-mb", type=int, default=128)
+    e.add_argument("--stockfish", default="stockfish",
+                   help="path to the Stockfish binary (default: on PATH)")
+    e.add_argument("--tz", default="America/Los_Angeles")
+    e.add_argument("--min-opening-moves", type=int, default=100)
+    e.add_argument("--cache-dir", default="data/cache")
+    e.add_argument("--refresh", action="store_true",
+                   help="ignore the local Chess.com API cache")
+    e.add_argument("--out", default="reports/engine.html")
     s = sub.add_parser("serve", help="run the local web app (needs [web] extra)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
@@ -53,15 +78,11 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command == "serve":
-        return _serve(args)
-    if args.command != "analyze":
-        return 2
+def _ingest(args) -> tuple[list[Game], list[str], str | None] | None:
+    """Shared ingest for analyze/engine. None = usage error (printed)."""
     if not args.username and not args.pgn:
         print("error: give --username and/or --pgn", file=sys.stderr)
-        return 2
+        return None
     player = args.player or args.username
     games: list[Game] = []
     skipped: list[str] = []
@@ -75,11 +96,10 @@ def main(argv: list[str] | None = None) -> int:
     for path in args.pgn:
         if not player:
             print("error: --player is required with --pgn", file=sys.stderr)
-            return 2
+            return None
         parsed, sk = games_from_pgn_file(path, player)
         games += parsed
         skipped += [f"{path}: {s}" for s in sk]
-    # Dedupe identical source+id (e.g. overlapping imports)
     seen: set[tuple[str, str]] = set()
     unique: list[Game] = []
     for g in games:
@@ -92,7 +112,88 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no games matched", file=sys.stderr)
         for s in skipped:
             print(f"  skipped: {s}", file=sys.stderr)
+        return None
+    return unique, skipped, player
+
+
+def _engine(args) -> int:
+    from pathlib import Path as _Path
+
+    try:
+        from .engine import EvalCache, StockfishEvaluator, analyze_games
+        from .engine_report import render_engine_html
+    except ImportError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    ingested = _ingest(args)
+    if ingested is None:
+        return 2
+    games, skipped, player = ingested
+    if args.time_class:
+        games = [g for g in games if g.time_class == args.time_class]
+    if args.max_games:
+        games = games[-args.max_games:]
+    if not games:
+        print("error: no games after filtering", file=sys.stderr)
         return 1
+    try:
+        evaluator = StockfishEvaluator(
+            path=args.stockfish,
+            nodes=None if args.depth else args.nodes,
+            depth=args.depth,
+            threads=args.threads,
+            hash_mb=args.hash_mb,
+        )
+    except (ImportError, FileNotFoundError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    cache = EvalCache(_Path(args.cache_dir) / "engine_evals.sqlite")
+    print(f"{evaluator.name} · {evaluator.settings_key} · "
+          f"{len(games)} games to analyze")
+    try:
+        summary = analyze_games(
+            games, evaluator, cache=cache,
+            settings_key=evaluator.settings_key, tz_name=args.tz,
+            min_opening_moves=args.min_opening_moves,
+            progress=lambda i, n, g: print(
+                f"[{i}/{n}] {g.game_id or g.opponent} "
+                f"(cache {cache.hits} hits / {cache.misses} misses)"),
+        )
+    finally:
+        evaluator.close()
+        cache.close()
+    summary["player"] = player
+    summary["ingest_skipped"] = skipped
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_engine_html(summary, player or "player"),
+                   encoding="utf-8")
+    json_path = out.with_suffix(".json")
+    json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    overall = summary["sections"]["overall"][0]
+    print(
+        f"{summary['games_analyzed']} games · {summary['player_moves']} "
+        f"player moves · ACPL {overall['acpl']} · accuracy est. "
+        f"{overall['accuracy_est']} · blunders/100 "
+        f"{overall['blunders_per_100']} · cache hit rate "
+        f"{summary['cache']['hit_rate_pct']}%"
+    )
+    print(f"report: {out}\njson:   {json_path}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "serve":
+        return _serve(args)
+    if args.command == "engine":
+        return _engine(args)
+    if args.command != "analyze":
+        return 2
+    ingested = _ingest(args)
+    if ingested is None:
+        return 2
+    unique, skipped, player = ingested
     summary = analyze(unique, tz_name=args.tz, min_opening=args.min_opening)
     summary["player"] = player
     summary["skipped"] = skipped

@@ -21,12 +21,22 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.1.2 (Layer 0 — metadata, no engine yet)
+## Status: v0.2.0 (Layer 0 metadata + Layer 1 engine, local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Engine analysis (v0.2, local)**: Stockfish via python-chess UCI
+  evaluates a chosen subset of games position by position, with a
+  persistent eval cache so re-runs are incremental. Per-move win% loss,
+  blunder/mistake/inaccuracy classification, ACPL and accuracy estimate
+  by phase, color, time class, daypart, clock remaining, and opening;
+  conversion rate when winning, save rate when losing; worst-blunder
+  list linked to the actual games and FENs. The hosted Pages demo
+  remains Layer-0 only for now — engine analysis runs on your machine
+  (browser Stockfish WASM is future work).
 
 - **Web app + static demo**: open it, type a Chess.com username, pick a
   period and timezone, and get a dashboard — KPI cards, daypart score vs
@@ -80,6 +90,44 @@ Both sources can be combined in one run. Raw downloads are cached under
 `data/cache/` and reports land in `reports/` — both are gitignored, because
 your games are your data.
 
+## Engine analysis (v0.2)
+
+Needs the optional extra plus a Stockfish binary (GPLv3, invoked as a
+separate program, never bundled):
+
+```bash
+pip install "blunder-atlas[engine]"   # python-chess
+# Stockfish: apt install stockfish | brew install stockfish |
+#            or the official build from stockfishchess.org/download
+blunder-atlas engine --username YourChessComName --months 3 \
+    --time-class rapid --max-games 300 --nodes 50000 \
+    --out reports/engine.html
+# PGN files work too:
+blunder-atlas engine --pgn my-otb-games.pgn --player "Your Name"
+```
+
+Use `--stockfish PATH` if the binary is not on your PATH, `--depth N`
+instead of `--nodes`, and `--threads` / `--hash-mb` to tune. At 50k
+nodes per position, budget roughly 4 seconds per rapid game on a
+modern laptop; every position is cached in
+`data/cache/engine_evals.sqlite` keyed by FEN + engine settings, so
+extending the subset later only evaluates the new positions.
+
+What it measures, with definitions stated in the report itself:
+
+- Win% from the Lichess formula on centipawns; classification by win%
+  loss on your move: **blunder ≥ 20pp, mistake ≥ 10pp, inaccuracy ≥ 5pp**
+- ACPL with evals capped at ±1000cp (mate = ±1000), accuracy as the
+  Lichess per-move estimate averaged (labelled an estimate; it will
+  not match Chess.com's number)
+- Phase: endgame when combined non-pawn material ≤ 26, opening through
+  move 10, else middlegame
+- Clock remaining from `[%clk]` annotations, time spent per move
+- Conversion (reached ≥ +2.00 → eventual score) and save
+  (reached ≤ −2.00 → eventual score), each game counted once
+- PGN legality is validated ply by ply; games that fail are reported
+  with reasons, never guessed
+
 ## Architecture
 
 ```
@@ -88,6 +136,8 @@ src/blunder_atlas/
   chesscom.py  Published-Data API ingest + normalization
   pgn.py       PGN header/movetext parsing, skip reasons, never guesses
   metrics.py   buckets, Wilson CIs, sessions, tilt
+  engine.py    Stockfish UCI, eval cache, per-move classification
+  engine_report.py  Layer-1 HTML report
   report.py    self-contained HTML report
   web.py       FastAPI app (optional [web] extra) + JSON API
   static/      dashboard UI (HTML/CSS/JS, no external assets)
@@ -101,9 +151,11 @@ docs/                  GitHub Pages demo (static, server-free)
   LAUNCH.md            go-public checklist + LinkedIn draft
 ```
 
-Python core, stdlib + `requests`; the web app adds FastAPI/uvicorn as an
-optional extra, and the CLI keeps working without them. Tests use
-synthetic fixtures only — no network, no real games.
+Python core, stdlib + `requests`; the web app adds FastAPI/uvicorn and
+the engine layer adds python-chess, both optional extras — the core CLI
+and the Pages demo keep working without them. Tests use synthetic
+fixtures and a stub evaluator only — no network, no real games, no
+Stockfish in CI.
 
 Development:
 
@@ -120,15 +172,11 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 - Buckets under 30 games are flagged ⚠. Openings need 20+ games by default.
 - Sessions are inferred from game end times with a 60-minute gap rule.
 - Time-of-day patterns can be confounded (night games may be blitz, or
-  against stronger opponents). v0.1 surfaces the pattern; it does not
-  claim a cause.
+  against stronger opponents). The reports surface patterns; they do
+  not claim causes. Engine buckets under 100 moves are flagged ⚠.
 
 ## Roadmap
 
-- **v0.2** — Stockfish locally via python-chess (free, unlimited,
-  reproducible; Lichess cloud eval is cache-only and hosted Stockfish APIs
-  are depth-capped, so neither is a foundation). Eval cache by position,
-  blunder/ACPL by phase and clock, conversion and defense rates.
 - **v0.3** — Tactic-motif classifier: hanging piece, fork, pin, discovered
   attack, back-rank, missed mate — counted across your games, with the
   actual positions linked.
@@ -136,7 +184,9 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 - **v0.5** — Drills generated from your own missed tactics; Lichess import.
 
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
-and the server-free public demo in v0.1.2.)
+the server-free public demo in v0.1.2, and the engine layer in v0.2.
+The hosted demo is Layer-0 only; Stockfish WASM in the browser is a
+possible future step.)
 
 ## License
 

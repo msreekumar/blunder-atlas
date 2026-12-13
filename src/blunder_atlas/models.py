@@ -24,6 +24,7 @@ class Game:
     move_count: int | None = None  # full moves, when derivable
     player_accuracy: float | None = None
     opponent_accuracy: float | None = None
+    pgn: str | None = None  # full PGN text when the source provides it
 
     @property
     def score(self) -> float:

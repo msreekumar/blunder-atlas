@@ -18,7 +18,7 @@
   input validation, local-first with no auth
 - README flow + report previews (SVG, rendered from real aggregate data)
 
-## v0.1.2 — Public GitHub Pages demo (built; live when repo is public)
+## v0.1.2 — Public GitHub Pages demo (shipped; live)
 - Static, server-free demo in `docs/`: enter a Chess.com username and the
   browser fetches public archives directly from the Chess.com API
   (serial, with progress), analyzes locally, stores nothing
@@ -30,12 +30,24 @@
 - The hosted demo is the showcase link; the local FastAPI app remains
   the development environment
 
-## v0.2 — Engine analysis (Layer 1)
-- Local Stockfish via python-chess UCI; optional Lichess cloud-eval cache lookup
-- Per-move eval, win% loss, blunder/mistake/inaccuracy classification
-- ACPL and accuracy by phase, color, opening, and clock remaining
-- Conversion rate when winning, save rate when losing, king-safety incidents
-- Eval cache keyed by position; analyze a smart subset first, incrementally
+## v0.2 — Engine analysis (Layer 1, shipped)
+- Local Stockfish via python-chess UCI as optional `[engine]` extra;
+  Stockfish is an external GPLv3 binary, never vendored; friendly
+  errors when python-chess or the binary is missing
+- `blunder-atlas engine` CLI: Chess.com or PGN ingest, time-class and
+  max-games subsetting, configurable nodes/depth, threads, hash
+- Per-move eval before/after, Lichess win% and win% loss, cp loss
+  (capped), classification (blunder ≥20pp, mistake ≥10pp,
+  inaccuracy ≥5pp), phase, clock remaining and time spent
+- ACPL, mean win% loss, accuracy estimate, blunder rates per 100 moves
+  by color, phase, time class, daypart, clock bucket, opening — all
+  with move/game sample sizes
+- Conversion rate (reached ≥ +2.00) and save rate (reached ≤ −2.00);
+  worst-blunder list with game links and FENs
+- SQLite eval cache keyed by FEN + engine settings; incremental re-runs
+- PGN legality validated ply by ply; failures reported, never guessed
+- Hosted Pages demo remains Layer-0 only; engine runs locally
+  (browser Stockfish WASM is future work)
 
 ## v0.3 — Missed-tactic motifs (Layer 2)
 - Classify missed opportunities: hanging piece, fork, pin, skewer,

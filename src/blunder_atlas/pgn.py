@@ -146,6 +146,9 @@ def games_from_pgn_text(
                 eco=h.get("ECO"),
                 termination=(h.get("Termination") or "").strip().lower() or None,
                 move_count=move_count(movetext),
+                pgn="\n".join(
+                    [f'[{k} "{v}"]' for k, v in h.items()] + ["", movetext]
+                ),
             )
         )
     return games, skipped
