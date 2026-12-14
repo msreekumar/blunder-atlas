@@ -150,6 +150,20 @@
 - Local-first privacy: no accounts, nothing sent to a server;
   clearing browser data erases it
 
+## v0.7.2 — Thinking principles (local, awaiting push approval)
+- Small library of paraphrased thinking habits inspired by GM Igor
+  Smirnov's thinking-system approach (no course content), mapped
+  deterministically to the diagnosis: allowed tactics -> "what does
+  my opponent want?", conversion leak -> simplify/restrict
+  counterplay, middlegame leak -> improve worst piece + prophylaxis,
+  missed tactics -> candidate moves, king-safety and forward-pressure
+  (only when signals cluster) gated on their numbers, fighting back
+  as a strength. 1 primary + up to 2 supporting, each citing its
+  triggering number; no engine data -> none chosen
+- Woven into coach summary, plan checklist, space dashboard, and
+  drill explanations; rule-based templates, no LLM
+- Follow-up: mirror on the hosted demo (JS) in a later pass
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

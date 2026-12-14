@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from .principles import select_principles
+
 MOTIF_LABELS = {
     "hanging_piece": "hanging pieces",
     "fork": "forks",
@@ -67,6 +69,7 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         "opening_repairs": [],
         "session_rules": [],
         "pre_move_checklist": [],
+        "principles": select_principles(None),
         "targets": [],
         "missing_data_steps": [],
     }
@@ -271,6 +274,8 @@ def generate_plan(layer0: dict | None, engine: dict | None,
                              "losses don't tilt you"),
             })
 
+    plan["principles"] = select_principles(engine, layer0)
+
     # --- checklist from top motifs ------------------------------------
     checklist = []
     allowed_rows = [r for r in ((engine or {}).get("motifs") or {})
@@ -283,6 +288,15 @@ def generate_plan(layer0: dict | None, engine: dict | None,
                 checklist.append(item)
     checklist.append("Candidate moves: name 2–3, then check the "
                      "opponent's best reply to each.")
+    primary = plan["principles"].get("primary")
+    if primary and primary["question"] not in checklist:
+        # The primary principle's question leads the check; the
+        # motif-specific questions below make it concrete. Drop a
+        # motif item the principle question already covers.
+        if "en prise" in primary["question"]:
+            checklist = [item for item in checklist
+                         if "en prise" not in item]
+        checklist.insert(0, primary["question"])
     plan["pre_move_checklist"] = checklist
 
     if overall_e:

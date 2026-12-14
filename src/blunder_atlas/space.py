@@ -31,6 +31,7 @@ border-radius:3px}
 .up{color:#9fd07a}.down{color:#e3b341}.flat{color:#b8ab90}
 .coach{border-color:#7fae5a}.coach h3{margin:.8rem 0 .3rem}
 .strengths-h{color:#9fd07a}.focus-h{color:#e3b341}
+.principles-h{color:#e3b341}.principle-why{color:#d8cdb4}
 .accountability{background:#2b261e;border-radius:8px;padding:.7rem 1rem}
 .kpi .meaning{color:#b8ab90;font-size:.82rem;display:block;margin-top:.25rem}
 .glossary dt{margin-top:.7rem}.glossary dd{margin:.15rem 0 0 0;color:#d8cdb4}
@@ -210,6 +211,23 @@ def render_space_html(profile: dict, games_count: int,
                 parts.append(
                     f"<p><b>{title}: {esc(focus['title'])}</b><br>"
                     f"{esc(focus['evidence'])}<br>{esc(focus['action'])}</p>")
+        principles = plan.get("principles") or {}
+        chosen = ([principles["primary"]]
+                  if principles.get("primary") else []) \
+            + (principles.get("supporting") or [])
+        if chosen:
+            parts.append("<h3>Thinking principles for your game</h3>"
+                         "<ul class='principles'>")
+            for item in chosen:
+                label = ("Start here" if item["role"] == "primary"
+                         else "Also train")
+                parts.append(
+                    f"<li><b>{label}: {esc(item['name'])}.</b> "
+                    f"<i>{esc(item['question'])}</i> "
+                    f"{esc(item['why'])}</li>")
+            parts.append("</ul>")
+            parts.append(f"<p class='note'>"
+                         f"{esc(principles['attribution'])}</p>")
         if plan.get("drill_quotas"):
             parts.append("<h3>This week — drills</h3><ul class='actions'>")
             for q in plan["drill_quotas"]:

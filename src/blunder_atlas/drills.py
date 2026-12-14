@@ -26,6 +26,8 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
+from .principles import principle_for_drill
+
 # Bucket weights for balanced selection. Allowed tactics outweigh
 # missed ones (the defensive check is the bigger leak in practice);
 # hanging piece / fork / pin dominate within each direction.
@@ -118,6 +120,7 @@ def make_drill(candidate: dict) -> dict:
         "motif": motif,
         "direction": direction,
         "prompt": _PROMPTS[direction],
+        "principle": principle_for_drill(motif, direction),
         "move_number": candidate.get("move_number"),
         "phase": candidate.get("phase"),
         "opening": candidate.get("opening"),
@@ -471,6 +474,7 @@ function showAnswer(){
   (d.punishment_san?`, allowing <b>${d.punishment_san}</b>`:'')+
   ` — that move dropped your winning chances by about ${Math.round(d.win_loss_pp)} points. It happens to everyone; the check is how we make it rarer.`+
   (ev?`<br>Why: ${ev}.`:'')+
+  (d.principle?`<br>Principle: <b>${d.principle.name}</b> — <i>${d.principle.question}</i>`:'')+
   (d.game_id&&d.game_id.startsWith('http')?
     `<br><a href="${d.game_id}">Original game</a>`:'');
 }

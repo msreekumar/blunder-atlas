@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 
 from .plan import MOTIF_LABELS
+from .principles import select_principles
 
 # Plain label -> what it means. Technical names live here (glossary),
 # not as the primary label a player has to decode.
@@ -296,10 +297,13 @@ def coach_summary(layer0: dict | None, engine: dict | None = None,
     headline = ("Here's what I see — the good stuff first."
                 if strengths else
                 "Here's what I see in your games so far.")
+    principles = (plan or {}).get("principles") or select_principles(
+        engine, layer0)
     return {
         "headline": headline,
         "strengths": strengths,
         "focus": focus,
+        "principles": principles,
         "weekly_actions": actions[:4],
         "accountability": accountability,
     }
@@ -313,6 +317,16 @@ def summary_text(summary: dict) -> str:
     if summary.get("focus"):
         f = summary["focus"]
         lines.append(f"{f['title']}. {f['evidence']} {f['action']}")
+    principles = summary.get("principles") or {}
+    chosen = ([principles["primary"]] if principles.get("primary")
+              else []) + (principles.get("supporting") or [])
+    for item in chosen:
+        lines.append(f"Principle ({item['role']}) — {item['name']}. "
+                     f"{item['question']} {item['why']}")
+    if chosen:
+        lines.append(principles["attribution"])
+    elif principles.get("note"):
+        lines.append(principles["note"])
     if summary.get("weekly_actions"):
         lines.append("This week: " + " ".join(summary["weekly_actions"]))
     if summary.get("accountability"):
@@ -334,6 +348,27 @@ def render_coach_html(summary: dict) -> str:
         f = summary["focus"]
         parts.append(f"<h3 class='focus-h'>{esc(f['title'])}</h3>"
                      f"<p>{esc(f['evidence'])}</p><p>{esc(f['action'])}</p>")
+    principles = summary.get("principles") or {}
+    chosen = ([principles["primary"]] if principles.get("primary")
+              else []) + (principles.get("supporting") or [])
+    parts.append("<h3 class='principles-h'>Thinking principles for "
+                 "your game</h3>")
+    if chosen:
+        parts.append("<ul class='principles'>")
+        for item in chosen:
+            label = ("Start here" if item["role"] == "primary"
+                     else "Also train")
+            parts.append(
+                f"<li><b>{esc(label)}: {esc(item['name'])}.</b> "
+                f"<i>{esc(item['question'])}</i> "
+                f"{esc(item['explanation'])} "
+                f"<span class='principle-why'>{esc(item['why'])}</span>"
+                f"</li>")
+        parts.append("</ul>")
+        parts.append(f"<p class='note'>{esc(principles['attribution'])}"
+                     f"</p>")
+    elif principles.get("note"):
+        parts.append(f"<p>{esc(principles['note'])}</p>")
     if summary.get("weekly_actions"):
         parts.append("<h3>This week</h3><ul class='actions'>")
         for action in summary["weekly_actions"]:
