@@ -109,6 +109,17 @@
 - Vision in `docs/VISION.md`: local-first gym, hosted demo as
   front door, cloud sync later/optional
 
+## v0.6.1 — Coach-voice presentation pass (shipped)
+- Plain-language labels everywhere user-facing (demo, local app, space,
+  reports, compare, drills): points per 100 games, better/worse than
+  expected, likely range, based-on samples, average move quality;
+  technical terms demoted to a glossary in each report
+- Strengths-first coach summary (number-backed, sample-gated, no
+  generic praise), one focus, this week's actions, re-test
+  accountability; kind framing, amber focus, green strengths, no
+  red-shaming; "What this means / What to do" under major sections
+- Presentation only: no metric or number changes; parity intact
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

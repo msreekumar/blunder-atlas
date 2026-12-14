@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blunder Atlas — honest chess patterns</title>
-<meta name="description" content="Enter a Chess.com username and see where you're strong, what you keep missing, and when you play your worst chess — with sample sizes and confidence intervals. Runs entirely in your browser.">
+<title>Blunder Atlas — your personal chess coach</title>
+<meta name="description" content="Enter a Chess.com username and meet your personal chess coach: strengths first, one clear focus, plain-language numbers. Runs entirely in your browser.">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="hero">
   <div class="hero-inner">
     <p class="eyebrow">♞ Blunder Atlas — your personal chess coach, trained on your own games</p>
-    <h1>Where do you play your worst chess?</h1>
-    <p class="lede">Enter a Chess.com username. Your browser fetches the
-    public game archives and shows score patterns by time of day, opening,
-    color, session and tilt — every number with its sample size and a 95%
-    confidence interval. Correlations labeled as correlations.</p>
+    <h1>Your games already know how to make you better.</h1>
+    <p class="lede">Enter a Chess.com username. Your coach reviews
+    your public games and starts with what's already working — then one
+    clear focus, in plain language. Every number says how many games it
+    is based on.</p>
     <form id="analyze-form" novalidate>
       <div class="field grow">
         <label for="username">Chess.com username</label>
@@ -70,23 +70,23 @@
   <section id="dashboard" class="hidden"></section>
   <section id="empty" class="empty">
     <div class="empty-grid">
-      <article><h2>🕐 Time of day</h2><p>Score by hour and daypart,
-        checked against Elo expectation so opponent strength and format
-        mix don't fake a finding.</p></article>
-      <article><h2>♟ Openings</h2><p>Best and worst openings with at
-        least 20 games — sample size and confidence interval on every
-        line, small samples flagged.</p></article>
-      <article><h2>🔥 Tilt &amp; sessions</h2><p>How you score after a
-        loss, and whether game five of a sitting is worse than game
-        one.</p></article>
+      <article><h2>🕐 Your best hours</h2><p>When you take more
+        points than the ratings predicted — and the window to protect
+        with a hard stop.</p></article>
+      <article><h2>♟ Openings that suit you</h2><p>The lines
+        carrying you, and the one idea worth repairing — always with
+        how many games each claim is based on.</p></article>
+      <article><h2>🔥 Steadiness</h2><p>How you bounce back
+        after a loss, and whether game five of a sitting still looks
+        like you.</p></article>
     </div>
   </section>
 </main>
 
 <footer>
-  <p>Blunder Atlas v0.6.0 · Layer 0 metadata analysis in the browser
-  (engine layer runs locally) · Score% counts win = 1, draw = 0.5 · Intervals are Wilson
-  95% CIs · ⚠ = small sample, treat as noise ·
+  <p>Blunder Atlas v0.6.1 · your personal chess coach, trained
+  on your own games · points count win = 1, draw = ½ · ⚠ = based on
+  few games, a hint not a verdict ·
   <a href="https://github.com/msreekumar/blunder-atlas">Source on GitHub</a></p>
 </footer>
 <script type="module" src="app.js"></script>

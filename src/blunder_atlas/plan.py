@@ -101,9 +101,10 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         label = MOTIF_LABELS.get(allowed["motif"], allowed["motif"])
         plan["primary_focus"] = {
             "title": f"Stop allowing {label}",
-            "evidence": (f"{allowed['tagged']} tagged in {moves_n} moves "
-                         f"({allowed['per_100_moves']:.2f} per 100 moves) "
-                         f"— your most-allowed tactic"),
+            "evidence": (f"It happened {allowed['tagged']} times — about "
+                         f"{allowed['per_100_moves']:.1f} per 100 moves, "
+                         f"based on {moves_n:,} moves. It's the tactic "
+                         f"you let in most, and it's trainable."),
             "action": ("Run the pre-move check every move in training "
                        "games; drills below are weighted to this motif."),
         }
@@ -118,9 +119,9 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         worst = max(phases.values(), key=lambda r: r["blunders_per_100"])
         plan["primary_focus"] = {
             "title": f"{worst['label'].capitalize()} move quality",
-            "evidence": (f"{worst['blunders_per_100']:.1f} blunders/100 "
-                         f"moves in the {worst['label']} "
-                         f"(n={worst['moves']} moves) vs "
+            "evidence": (f"{worst['blunders_per_100']:.1f} big slips "
+                         f"per 100 moves in the {worst['label']}, based "
+                         f"on {worst['moves']:,} moves, vs "
                          f"{overall_e['blunders_per_100']:.1f} overall"),
             "action": "Slow down in that phase; candidate-move check.",
         }
@@ -138,11 +139,14 @@ def generate_plan(layer0: dict | None, engine: dict | None,
             conversion.get("score_pct", 100) < 70:
         plan["secondary_focus"] = {
             "title": "Convert winning positions",
-            "evidence": (f"reached ≥ +2.00 in {conversion['games']} games, "
-                         f"scored {conversion['score_pct']:.1f}%"
-                         + (f"; save rate {save['score_pct']:.1f}% from "
-                            f"≤ −2.00 (n={save['games']}) — you fight back "
-                            f"better than you close out"
+            "evidence": (f"From clearly winning positions you took "
+                         f"{conversion['score_pct']:.1f} points per 100 "
+                         f"games ({conversion['score_pct']:.1f}%), based "
+                         f"on {conversion['games']} games"
+                         + (f"; from clearly losing ones you still took "
+                            f"{save['score_pct']:.1f} points per 100, "
+                            f"based on {save['games']} games — you fight "
+                            f"back better than you close out"
                             if save.get("games") else "")),
             "action": ("When clearly better: trade pieces not pawns, "
                        "kill counterplay first, then push. No relaxing "
@@ -153,14 +157,16 @@ def generate_plan(layer0: dict | None, engine: dict | None,
             "from": conversion["score_pct"],
             "to": min(75.0, round(conversion["score_pct"] + 5, 1)),
             "unit": "%",
-            "evidence": f"+5pp from n={conversion['games']} games",
+            "evidence": (f"5 more points per 100 such games, based on "
+                         f"{conversion['games']} games"),
         })
     elif missed:
         label = MOTIF_LABELS.get(missed["motif"], missed["motif"])
         plan["secondary_focus"] = {
             "title": f"Spot {label} for yourself",
-            "evidence": (f"{missed['tagged']} missed in {moves_n} moves "
-                         f"({missed['per_100_moves']:.2f} per 100 moves)"),
+            "evidence": (f"It was there {missed['tagged']} times — "
+                         f"about {missed['per_100_moves']:.1f} per 100 "
+                         f"moves, based on {moves_n:,} moves"),
             "action": "Checks, captures, threats scan before quiet moves.",
         }
     elif phases and overall_e:
@@ -168,9 +174,11 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         if worst["blunders_per_100"] > 1.5 * overall_e["blunders_per_100"]:
             plan["secondary_focus"] = {
                 "title": f"{worst['label'].capitalize()} is the leak phase",
-                "evidence": (f"ACPL {worst['acpl']:.1f}, "
-                             f"{worst['blunders_per_100']:.1f} blunders/100 "
-                             f"(n={worst['moves']} moves)"),
+                "evidence": (f"Average move quality {worst['acpl']:.0f} "
+                             f"(lower is better) and "
+                             f"{worst['blunders_per_100']:.1f} big slips "
+                             f"per 100 moves, based on "
+                             f"{worst['moves']:,} moves"),
                 "action": "Budget clock for that phase; don't blitz it.",
             }
 
@@ -179,14 +187,15 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         plan["drill_quotas"].append({
             "drills_per_week": 40,
             "focus": f"allowed {MOTIF_LABELS.get(allowed['motif'], allowed['motif'])}",
-            "evidence": (f"{allowed['per_100_moves']:.2f} per 100 moves; "
-                         "5 sessions × 8 drills, spaced repetition on"),
+            "evidence": (f"about {allowed['per_100_moves']:.1f} per "
+                         f"100 moves today; 5 short sessions of 8, "
+                         f"spaced repetition on"),
         })
     if missed:
         plan["drill_quotas"].append({
             "drills_per_week": 20,
             "focus": f"missed {MOTIF_LABELS.get(missed['motif'], missed['motif'])}",
-            "evidence": f"{missed['per_100_moves']:.2f} per 100 moves",
+            "evidence": f"about {missed['per_100_moves']:.1f} per 100 moves today",
         })
     if not plan["drill_quotas"]:
         plan["drill_quotas"].append({
@@ -207,8 +216,11 @@ def generate_plan(layer0: dict | None, engine: dict | None,
     for r in leaking[:3]:
         plan["opening_repairs"].append({
             "opening": r["label"],
-            "evidence": (f"{r['score_pct']:.1f}% over n={r['n']} games"
-                         + (f", {r['residual_pp']:+.1f}pp vs Elo expectation"
+            "evidence": (f"{r['score_pct']:.1f} points per 100 games, "
+                         f"based on {r['n']} games"
+                         + (f" — about {abs(r['residual_pp']):.0f} "
+                            f"{'extra' if r['residual_pp'] >= 0 else 'fewer'} "
+                            f"points per 100 than the ratings predicted"
                             if r.get("residual_pp") is not None else "")),
             "action": ("Review your last 5 losses in this line; find the "
                        "first position you didn't understand, repair that "
@@ -225,10 +237,13 @@ def generate_plan(layer0: dict | None, engine: dict | None,
             plan["session_rules"].append({
                 "rule": (f"Hard stop / no rated games in the "
                          f"{worst['label']} window"),
-                "evidence": (f"{worst['residual_pp']:+.1f}pp vs Elo "
-                             f"expectation, n={worst['n']} games "
-                             f"(best window {best['label']} "
-                             f"{best['residual_pp']:+.1f}pp, n={best['n']})"),
+                "evidence": (f"about {abs(worst['residual_pp']):.0f} "
+                             f"fewer points per 100 games than the "
+                             f"ratings predicted there, based on "
+                             f"{worst['n']:,} games; your best window "
+                             f"is {best['label']} (about "
+                             f"{abs(best['residual_pp']):.0f} extra points "
+                             f"per 100, based on {best['n']:,} games)"),
             })
     after = {r["label"]: r for r in _rows(layer0, "after_previous")}
     overall_l0 = (_rows(layer0, "overall") or [None])[0]
@@ -238,20 +253,22 @@ def generate_plan(layer0: dict | None, engine: dict | None,
             plan["session_rules"].append({
                 "rule": "Two-loss stop rule: two straight losses ends "
                         "rated play for the session",
-                "evidence": (f"score after a loss "
-                             f"{after['after a L']['score_pct']:.1f}% "
-                             f"(n={after['after a L']['n']}) vs "
-                             f"{overall_l0['score_pct']:.1f}% overall"),
+                "evidence": (f"after a loss you score "
+                             f"{after['after a L']['score_pct']:.1f} points "
+                             f"per 100 games, based on "
+                             f"{after['after a L']['n']:,} games, vs "
+                             f"{overall_l0['score_pct']:.1f} overall"),
             })
         else:
             plan["session_rules"].append({
                 "rule": "Keep a session cap anyway; tilt is not your "
                         "measured problem",
-                "evidence": (f"score after a loss "
-                             f"{after['after a L']['score_pct']:.1f}% "
-                             f"(n={after['after a L']['n']}) vs "
-                             f"{overall_l0['score_pct']:.1f}% overall — "
-                             "no measurable tilt"),
+                "evidence": (f"after a loss you still score "
+                             f"{after['after a L']['score_pct']:.1f} points "
+                             f"per 100 games, based on "
+                             f"{after['after a L']['n']:,} games, vs "
+                             f"{overall_l0['score_pct']:.1f} overall — "
+                             "losses don't tilt you"),
             })
 
     # --- checklist from top motifs ------------------------------------
@@ -274,7 +291,8 @@ def generate_plan(layer0: dict | None, engine: dict | None,
             "from": overall_e["blunders_per_100"],
             "to": round(overall_e["blunders_per_100"] * 0.85, 2),
             "unit": "per 100 moves",
-            "evidence": (f"15% reduction from ACPL {overall_e['acpl']:.1f} "
-                         f"baseline (n={overall_e['moves']} moves)"),
+            "evidence": (f"15% fewer big slips; average move quality "
+                         f"{overall_e['acpl']:.0f} today, based on "
+                         f"{overall_e['moves']:,} moves"),
         })
     return plan

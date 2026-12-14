@@ -441,7 +441,7 @@ function render(){
  document.getElementById('meta').textContent=
    `Drill ${idx+1} of ${drills.length} · score ${score}/${answered.size}`+
    ` answered`;
- const label=(d.direction==='allowed'?'Allowed ':'Missed ')+
+ const label=(d.direction==='allowed'?'Defend — don\'t let in ':'Find the shot — ')+
    d.motif.replace(/_/g,' ');
  document.getElementById('card').innerHTML=`
   <div><span class="tag">${label}</span> · Move ${d.move_number??''},
@@ -469,7 +469,7 @@ function showAnswer(){
  document.getElementById('ans').innerHTML=
   `<b>Engine move: ${d.best_san}</b><br>You played <b>${d.played_san}</b>`+
   (d.punishment_san?`, allowing <b>${d.punishment_san}</b>`:'')+
-  ` — about ${Math.round(d.win_loss_pp)} win-percentage points lost.`+
+  ` — that move dropped your winning chances by about ${Math.round(d.win_loss_pp)} points. It happens to everyone; the check is how we make it rarer.`+
   (ev?`<br>Why: ${ev}.`:'')+
   (d.game_id&&d.game_id.startsWith('http')?
     `<br><a href="${d.game_id}">Original game</a>`:'');
@@ -484,8 +484,8 @@ function check(){
    if(ok)score++;
    updateSrs(d.id,ok);
  }
- fb.textContent=ok?'✓ Correct.':
-   'Not the engine move — run the check again, or reveal.';
+ fb.textContent=ok?'✓ Yes — that\'s the move. Notice what your check caught.':
+   'Not quite — no shame, this is exactly the rep. Run the check once more, or reveal and see the idea.';
  if(ok){revealed.add(idx);showAnswer();}
  renderMeta();
 }
@@ -540,11 +540,13 @@ def render_drills_html(drills: list[dict], player_label: str = "player",
 <h1>Drills from your own games</h1>
 <p class="sub">Blunder Atlas — your personal chess coach, trained on your own games.</p>
 <p class="sub">{len(drills)} positions from {html.escape(player_label)}'s
-classified mistakes/blunders: {html.escape(comp_text)}. Allowed-tactic
-drills train the pre-move check — <b>what is en prise, and what
-forks/pins exist after my move?</b> Missed-tactic drills ask you to find
-the shot. Type the engine move in SAN or UCI, or reveal. Motif labels
-are heuristics, not ground truth.</p>
+own games: {html.escape(comp_text)}. These are reps, not a test of
+worth — every position here is one a strong move was available.
+Defensive drills train the pre-move check — <b>what is en prise, and
+what forks/pins exist after my move?</b> Attacking drills ask you to
+find the shot that was there. Type the move in SAN or UCI, or reveal
+and learn the idea. Pattern labels are educated guesses, not ground
+truth.</p>
 <p class="sub">Spaced repetition (SM-2-lite) updates as you answer and
 is kept in this browser; use <b>Export state</b> to save
 <code>drills-state.json</code> into your <code>data/</code> folder so

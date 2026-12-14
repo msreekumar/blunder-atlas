@@ -5,9 +5,12 @@
 Analyze your own chess games and find out — honestly — where you're strong,
 what you keep missing, and when you play your worst chess.
 
-Most chess stats pages show bare percentages. Blunder Atlas shows every
-number with its sample size and a 95% confidence interval, flags small
-samples instead of headlining them, and labels correlations as correlations.
+Most chess stats pages show bare percentages and jargon. Blunder Atlas
+talks like a pragmatic, kind coach: strengths first, one clear focus,
+plain-language numbers ("51.6 points per 100 games", not "score %"),
+every claim saying how many games it is based on, and a plan with a
+re-test date so progress is accountable over time. Technical terms live
+in a glossary at the bottom of each report, not as labels you must decode.
 
 ## Live demo
 
@@ -23,7 +26,32 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.6.0 (personal space: Lichess + profile DB + snapshots + plan + compare; hosted demo is Layer 0)
+## How to read your report
+
+Start at the top: **From your coach** — what's already working (with the
+numbers that earned it), one focus, this week's actions, and when we
+re-test. Then the tables, if you want the detail:
+
+- **Points scored** — win = 1, draw = ½. 51.6 means 51.6 points per
+  100 games. (Technical name: score %.)
+- **Better/worse than expected** — points per 100 games above or below
+  what the two ratings predicted. +9.3 is about 9 extra points per 100
+  games. (Technical name: Elo residual.)
+- **Likely range** — where your true level most plausibly sits, given
+  how many games we saw. (Technical name: 95% confidence interval.)
+- **Based on X games/moves** — the evidence behind a number. ⚠ means
+  based on few: a hint, not a verdict.
+- **Average move quality** — how much the engine thinks you give away
+  per move (100 = one pawn); lower is better, rough guide only.
+  (Technical name: ACPL.)
+- **Blunder / mistake** — a move that dropped your winning chances by
+  20+ / 10+ points. A trainable pattern, not a character trait.
+
+Strengths are only claimed when the data earns them, mistakes are framed
+as patterns to train, and focus areas are shown in warm amber — never
+red-shaming. Every report ends with the same glossary.
+
+## Status: v0.6.1 (coach-voice presentation pass on the v0.6 personal space; hosted demo is Layer 0)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
@@ -319,6 +347,8 @@ src/blunder_atlas/
   lichess.py   Lichess public-API ingest (NDJSON, cached, 429 backoff)
   profile.py   SQLite profile database, snapshots, progress, export
   plan.py      rule-based coaching-plan generator (number-cited)
+  coach.py     coach-voice presentation: plain labels, glossary,
+               strengths-first summary (words only, never numbers)
   space.py     personal-space dashboard HTML
   compare.py   player-vs-player comparison + HTML
   engine_report.py  Layer-1 HTML report

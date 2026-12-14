@@ -10,24 +10,25 @@ from __future__ import annotations
 
 import html
 
+from .coach import metric_label, render_glossary_html
 from .plan import MOTIF_LABELS
 from .space import _CSS, _fmt
 
 # metric -> (label, tolerance for "similar", lower_is_better)
 _LAYER0_METRICS = [
-    ("score_pct", "Score %", 2.0, False),
-    ("white_score_pct", "Score % as White", 3.0, False),
-    ("black_score_pct", "Score % as Black", 3.0, False),
-    ("elo_residual_pp", "Score vs Elo expectation (pp)", 2.0, False),
-    ("after_loss_pct", "Score % after a loss (tilt)", 3.0, False),
-    ("mate_loss_share_pct", "Losses by checkmate %", 5.0, True),
+    ("score_pct", "Points scored (per 100 games)", 2.0, False),
+    ("white_score_pct", "Points as White (per 100 games)", 3.0, False),
+    ("black_score_pct", "Points as Black (per 100 games)", 3.0, False),
+    ("elo_residual_pp", "Better/worse than expected (points per 100 games)", 2.0, False),
+    ("after_loss_pct", "Points after a loss — steadiness (per 100 games)", 3.0, False),
+    ("mate_loss_share_pct", "Losses ending in checkmate (per 100 losses)", 5.0, True),
 ]
 _ENGINE_METRICS = [
-    ("acpl", "ACPL", 5.0, True),
-    ("blunders_per_100", "Blunders / 100 moves", 0.5, True),
-    ("accuracy_est", "Accuracy estimate %", 1.0, False),
-    ("conversion_pct", "Conversion (≥+2.00 → score %)", 5.0, False),
-    ("save_pct", "Save rate (≤−2.00 → score %)", 5.0, False),
+    ("acpl", "Average move quality (lower is better)", 5.0, True),
+    ("blunders_per_100", "Big slips per 100 moves (blunders)", 0.5, True),
+    ("accuracy_est", "Move accuracy estimate", 1.0, False),
+    ("conversion_pct", "Closing out winning positions (points per 100)", 5.0, False),
+    ("save_pct", "Fighting back from losing positions (points per 100)", 5.0, False),
 ]
 
 
@@ -88,9 +89,8 @@ def _engine_flat(summary: dict | None) -> dict[str, dict]:
             out[f"{direction}_{row['motif']}_per_100"] = {
                 "value": row["per_100_moves"],
                 "n": motifs.get("total_player_moves"),
-                "label": (f"{direction.capitalize()} "
-                          f"{MOTIF_LABELS.get(row['motif'], row['motif'])}"
-                          " / 100 moves"),
+                "label": metric_label(
+                    f"{direction}_{row['motif']}_per_100"),
                 "tolerance": 0.2,
                 "lower_better": True,
             }
@@ -208,12 +208,13 @@ def compare_players(name_a: str, layer0_a: dict | None,
             "b": _bucket_rows(layer0_b, "by_time_class"),
         },
         "head_to_head": head_to_head(games_a or [], name_a, name_b),
-        "note": ("Similar = within the stated tolerance for that "
-                 "metric. Gaps carry n for both players; ⚠ rows are "
-                 "small-sample and excluded from verdicts. Engine/"
-                 "motif comparison only when both snapshots exist "
-                 "locally — no fresh engine run is done for a "
-                 "comparison."),
+        "note": ("Similar means close enough that the gap could be "
+                 "noise. Every number says how many games or moves it "
+                 "is based on; ⚠ rows are based on too little and are "
+                 "left out of the verdicts. Engine comparison only "
+                 "when both players already have a local check-in — "
+                 "we never run a fresh engine analysis just to "
+                 "compare."),
     }
 
 
@@ -232,8 +233,10 @@ def render_compare_html(comp: dict) -> str:
         f"<title>Blunder Atlas — {esc(a)} vs {esc(b)}</title>",
         f"<style>{_CSS}</style></head><body>",
         "<h1>♞ Blunder Atlas</h1>",
-        f"<p class='sub'>{esc(a)} vs {esc(b)} · side by side, "
-        "honestly</p>",
+        f"<p class='sub'>{esc(a)} and {esc(b)} · side by side, "
+        "kindly and honestly. Everyone here has real strengths — "
+        "the point is seeing what each of you can learn from the "
+        "other.</p>",
     ]
     h2h = comp.get("head_to_head")
     if h2h:
@@ -241,18 +244,25 @@ def render_compare_html(comp: dict) -> str:
             f"<div class='card'><h2>Head to head</h2><p>"
             f"{h2h['games']} imported games between them: "
             f"{esc(a)} {h2h['a_wins']}W / {h2h['draws']}D / "
-            f"{h2h['b_wins']}L ({h2h['a_score_pct']:.1f}%).</p></div>")
+            f"{h2h['b_wins']}L — {esc(a)} took "
+            f"{h2h['a_score_pct']:.1f} points per 100 of those "
+            f"games.</p></div>")
 
     def table(title: str, rows: list[dict]) -> None:
         if not rows:
             return
-        parts.append(f"<div class='card'><h2>{esc(title)}</h2><table>"
-                     f"<tr><th>Metric</th><th>{esc(a)}</th>"
-                     f"<th>{esc(b)}</th><th>Gap</th><th>n</th></tr>")
+        parts.append(f"<div class='card'><h2>{esc(title)}</h2>"
+                     "<p class='meaning'><b>What this means:</b> plain "
+                     "numbers, same measures for both players. "
+                     "<b>What to do:</b> borrow each other's "
+                     "strengths.</p><table>"
+                     f"<tr><th>Measure</th><th>{esc(a)}</th>"
+                     f"<th>{esc(b)}</th><th>Gap</th>"
+                     f"<th>Based on (games/moves)</th></tr>")
         for r in rows:
             flag = " ⚠" if r["small_sample"] else ""
             verdict = ("similar" if r["similar"] else
-                       f"{a if r['better'] == 'a' else b} better")
+                       f"{a if r['better'] == 'a' else b} ahead here")
             parts.append(
                 f"<tr><td>{esc(r['label'])}{flag}</td>"
                 f"<td>{_fmt(r['a'])}</td><td>{_fmt(r['b'])}</td>"
@@ -260,22 +270,24 @@ def render_compare_html(comp: dict) -> str:
                 f"<td>{r['n_a']} / {r['n_b']}</td></tr>")
         parts.append("</table></div>")
 
-    table("Patterns (Layer 0)", comp["metrics"])
+    table("How you both score", comp["metrics"])
     if comp["engine_compared"]:
-        table("Engine & motifs", comp["engine_metrics"])
+        table("Move quality and tactics", comp["engine_metrics"])
     else:
-        parts.append("<div class='card'><h2>Engine & motifs</h2>"
-                     "<p>Not compared — engine/motif snapshots must "
-                     "exist locally for both players. No fresh engine "
-                     "run is done for a comparison.</p></div>")
+        parts.append("<div class='card'><h2>Move quality and "
+                     "tactics</h2><p>Not compared yet — that needs a "
+                     "local engine check-in for both players. We "
+                     "don't run a fresh engine analysis just to "
+                     "compare.</p></div>")
 
-    parts.append("<div class='card'><h2>Similarities & differences</h2>")
+    parts.append("<div class='card'><h2>Where you're alike, where "
+                 "you differ</h2>")
     if comp["similarities"]:
-        parts.append("<p><b>Similar:</b> " + esc(", ".join(
+        parts.append("<p><b>Alike:</b> " + esc(", ".join(
             f"{r['label']} ({_fmt(r['a'])} vs {_fmt(r['b'])})"
             for r in comp["similarities"])) + "</p>")
     if comp["differences"]:
-        parts.append("<p><b>Biggest differences:</b> " + esc(", ".join(
+        parts.append("<p><b>Biggest gaps:</b> " + esc(", ".join(
             f"{r['label']} ({_fmt(r['a'])} vs {_fmt(r['b'])})"
             for r in comp["differences"][:5])) + "</p>")
     v = comp["verdicts"]
@@ -283,13 +295,15 @@ def render_compare_html(comp: dict) -> str:
             (a, v["a_strengths"], v["a_weaknesses"]),
             (b, v["b_strengths"], v["b_weaknesses"])):
         parts.append(
-            f"<p><b>{esc(who)}</b> — stronger: "
-            f"{esc(', '.join(strengths) or '—')}; weaker: "
-            f"{esc(', '.join(weaknesses) or '—')} "
-            f"(relative to each other)</p>")
+            f"<p><b>{esc(who)}</b> — ahead on: "
+            f"{esc(', '.join(strengths) or 'nothing clear yet')}; "
+            f"room to grow: "
+            f"{esc(', '.join(weaknesses) or 'nothing clear yet')} "
+            f"(only relative to each other — both of you have a "
+            f"game to be proud of)</p>")
     parts.append("</div>")
 
-    parts.append("<div class='card'><h2>Openings & rhythm</h2>")
+    parts.append("<div class='card'><h2>Openings and daily rhythm</h2>")
     for who, key in ((a, "a"), (b, "b")):
         best = comp["openings"][f"{key}_best"]
         worst = comp["openings"][f"{key}_worst"]
@@ -297,26 +311,32 @@ def render_compare_html(comp: dict) -> str:
         tc = comp["time_class"][key]
         parts.append(f"<p><b>{esc(who)}</b></p><ul>")
         if best:
-            parts.append("<li>Best: " + esc(", ".join(
-                f"{o['opening']} {o['score_pct']:.1f}% (n={o['n']})"
+            parts.append("<li>Openings that suit them: " + esc(", ".join(
+                f"{o['opening']} {o['score_pct']:.1f} points per 100, "
+                f"based on {o['n']} games"
                 for o in best)) + "</li>")
         if worst:
-            parts.append("<li>Leaking: " + esc(", ".join(
-                f"{o['opening']} {o['score_pct']:.1f}% (n={o['n']})"
+            parts.append("<li>Openings to repair: " + esc(", ".join(
+                f"{o['opening']} {o['score_pct']:.1f} points per 100, "
+                f"based on {o['n']} games"
                 for o in worst)) + "</li>")
         if dp:
             parts.append(
-                f"<li>Best window {esc(dp['best']['label'])} "
-                f"({dp['best']['residual_pp']:+.1f}pp, "
-                f"n={dp['best']['n']}); worst "
-                f"{esc(dp['worst']['label'])} "
-                f"({dp['worst']['residual_pp']:+.1f}pp, "
-                f"n={dp['worst']['n']})</li>")
+                f"<li>Best window {esc(dp['best']['label'])} (about "
+                f"{abs(dp['best']['residual_pp']):.0f} extra points "
+                f"per 100 than ratings predicted, based on "
+                f"{dp['best']['n']:,} games); toughest window "
+                f"{esc(dp['worst']['label'])} (about "
+                f"{abs(dp['worst']['residual_pp']):.0f} fewer points "
+                f"per 100, based on {dp['worst']['n']:,} games)</li>")
         if tc:
-            parts.append("<li>Time class: " + esc(", ".join(
-                f"{t['label']} {t['score_pct']:.1f}% (n={t['n']})"
+            parts.append("<li>Formats: " + esc(", ".join(
+                f"{t['label']} {t['score_pct']:.1f} points per 100, "
+                f"based on {t['n']:,} games"
                 for t in tc)) + "</li>")
         parts.append("</ul>")
-    parts.append(f"</div><p class='note'>{esc(comp['note'])}</p>"
+    parts.append("</div>")
+    parts.append(render_glossary_html())
+    parts.append(f"<p class='note'>{esc(comp['note'])}</p>"
                  "</body></html>")
     return "\n".join(parts)

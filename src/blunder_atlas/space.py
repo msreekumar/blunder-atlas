@@ -10,6 +10,8 @@ from __future__ import annotations
 import html
 from datetime import date
 
+from .coach import (coach_summary, metric_label, render_coach_html,
+                    render_glossary_html)
 from .plan import MOTIF_LABELS
 from .profile import progress_rows
 
@@ -26,7 +28,13 @@ th:first-child,td:first-child{text-align:left}
 .bar{background:#3a332a;height:.7rem;min-width:110px;position:relative;
 border-radius:3px}
 .bar>i{position:absolute;inset:0 auto 0 0;background:#7fae5a;border-radius:3px}
-.up{color:#9fd07a}.down{color:#e08a7a}.flat{color:#b8ab90}
+.up{color:#9fd07a}.down{color:#e3b341}.flat{color:#b8ab90}
+.coach{border-color:#7fae5a}.coach h3{margin:.8rem 0 .3rem}
+.strengths-h{color:#9fd07a}.focus-h{color:#e3b341}
+.accountability{background:#2b261e;border-radius:8px;padding:.7rem 1rem}
+.kpi .meaning{color:#b8ab90;font-size:.82rem;display:block;margin-top:.25rem}
+.glossary dt{margin-top:.7rem}.glossary dd{margin:.15rem 0 0 0;color:#d8cdb4}
+.meaning{color:#b8ab90;font-size:.9rem}
 .note{color:#b8ab90;font-size:.88rem}
 .kpis{display:flex;gap:1rem;flex-wrap:wrap}
 .kpi{background:#2b261e;border-radius:8px;padding:.7rem 1rem;min-width:130px}
@@ -34,27 +42,8 @@ border-radius:3px}
 ul{margin:.4rem 0;padding-left:1.2rem}
 """
 
-_METRIC_LABELS = {
-    "score_pct": "Score %",
-    "elo_residual_pp": "Score vs Elo expectation (pp)",
-    "acpl": "ACPL",
-    "blunders_per_100": "Blunders / 100 moves",
-    "accuracy_est": "Accuracy estimate %",
-    "conversion_pct": "Conversion (≥+2.00 → score %)",
-    "save_pct": "Save rate (≤−2.00 → score %)",
-}
-
-
 def _metric_label(metric: str) -> str:
-    if metric in _METRIC_LABELS:
-        return _METRIC_LABELS[metric]
-    for direction in ("allowed", "missed"):
-        prefix = f"{direction}_"
-        if metric.startswith(prefix) and metric.endswith("_per_100"):
-            motif = metric[len(prefix):-len("_per_100")]
-            return (f"{direction.capitalize()} "
-                    f"{MOTIF_LABELS.get(motif, motif)} / 100 moves")
-    return metric
+    return metric_label(metric)
 
 
 def _fmt(value) -> str:
@@ -78,9 +67,12 @@ def render_space_html(profile: dict, games_count: int,
         "trained on your own games</p>",
     ]
     # header KPIs
-    kpis = [f"<div class='kpi'><b>{games_count}</b>games stored</div>",
-            f"<div class='kpi'><b>{len(snapshots)}</b>snapshots</div>",
-            f"<div class='kpi'><b>{len(drills)}</b>drills in queue</div>"]
+    kpis = [f"<div class='kpi'><b>{games_count:,}</b>games stored"
+            "<span class='meaning'>your journey so far, all in one place</span></div>",
+            f"<div class='kpi'><b>{len(snapshots)}</b>check-ins"
+            "<span class='meaning'>dated reviews we can compare over time</span></div>",
+            f"<div class='kpi'><b>{len(drills)}</b>drills ready"
+            "<span class='meaning'>positions from your own games</span></div>"]
     for tc in ("rapid", "blitz", "bullet", "classical", "daily"):
         if tc in ratings:
             kpis.append(f"<div class='kpi'><b>{ratings[tc]['rating']}</b>"
@@ -92,29 +84,46 @@ def render_space_html(profile: dict, games_count: int,
                  "local database only, no credentials stored, "
                  "export anytime.</p>")
 
+    # coach summary first: strengths, one focus, this week, accountability
+    layer0_snaps = [s for s in snapshots if s["kind"] == "layer0"]
+    engine_snaps_all = [s for s in snapshots
+                        if s["kind"] in ("engine", "motifs")]
+    summary = coach_summary(
+        layer0_snaps[-1]["payload"] if layer0_snaps else None,
+        engine_snaps_all[-1]["payload"] if engine_snaps_all else None,
+        plan)
+    parts.append(render_coach_html(summary))
+
     # progress
     rows = progress_rows(snapshots)
-    parts.append("<div class='card'><h2>Progress</h2>")
+    parts.append("<div class='card'><h2>Progress</h2>"
+                 "<p class='meaning'><b>What this means:</b> each check-in "
+                 "is dated, so this becomes your trend line. "
+                 "<b>What to do:</b> just keep playing and training — "
+                 "we compare at the re-test.</p>")
     if not rows:
         parts.append("<p>No snapshots yet — run an analysis to start "
                      "the journey.</p>")
     else:
         if all(r["delta"] is None for r in rows):
-            parts.append("<p class='note'>First snapshot banked. "
-                         "Deltas appear at the next review — come back "
-                         "after the re-test date and this table becomes "
-                         "your trend line.</p>")
-        parts.append("<table><tr><th>Metric</th><th>Latest</th>"
-                     "<th>Previous</th><th>Delta</th><th>n</th>"
-                     "<th>As of</th></tr>")
+            parts.append("<p class='note'>First check-in banked — "
+                         "that's the baseline everything gets measured "
+                         "against. Come back after the re-test date and "
+                         "this table shows what actually moved.</p>")
+        parts.append("<table><tr><th>Measure</th><th>Latest</th>"
+                     "<th>Previous</th><th>Change</th>"
+                     "<th>Based on</th><th>As of</th></tr>")
         for r in rows:
             if r["delta"] is None:
                 delta = "<span class='flat'>—</span>"
             else:
                 cls = {"improved": "up", "worse": "down"}.get(
                     r["direction"], "flat")
+                word = {"improved": "moving the right way",
+                        "worse": "needs attention"}.get(
+                            r["direction"], r["direction"] or "")
                 delta = (f"<span class='{cls}'>{r['delta']:+.2f} "
-                         f"{esc(r['direction'] or '')}</span>")
+                         f"{esc(word)}</span>")
             parts.append(
                 f"<tr><td>{esc(_metric_label(r['metric']))}</td>"
                 f"<td>{_fmt(r['latest'])}</td>"
@@ -125,10 +134,12 @@ def render_space_html(profile: dict, games_count: int,
     parts.append("</div>")
 
     # journey timeline
-    parts.append("<div class='card'><h2>Journey</h2>")
+    parts.append("<div class='card'><h2>Your journey</h2>"
+                 "<p class='meaning'><b>What this means:</b> every "
+                 "review, dated. Progress is a film, not a photograph.</p>")
     if snapshots:
-        parts.append("<table><tr><th>Date</th><th>Kind</th><th>Label</th>"
-                     "<th>Games</th></tr>")
+        parts.append("<table><tr><th>Date</th><th>Check-in</th>"
+                     "<th>What we looked at</th><th>Games</th></tr>")
         for s in snapshots:
             parts.append(
                 f"<tr><td>{esc(s['created_at'][:10])}</td>"
@@ -145,77 +156,96 @@ def render_space_html(profile: dict, games_count: int,
     if engine_snaps:
         payload = engine_snaps[-1]["payload"]
         motifs = payload.get("motifs") or {}
-        parts.append("<div class='card'><h2>Latest diagnosis</h2>")
+        parts.append("<div class='card'><h2>Latest diagnosis</h2>"
+                     "<p class='meaning'><b>What this means:</b> the "
+                     "tactics that show up most in your games. "
+                     "<b>What to do:</b> the plan below turns the top "
+                     "one into drills.</p>")
         for direction in ("allowed", "missed"):
             top = [r for r in motifs.get(direction) or []
                    if r["motif"] != "other"][:4]
             if top:
                 items = ", ".join(
                     f"{MOTIF_LABELS.get(r['motif'], r['motif'])} "
-                    f"{r['tagged']} ({r['per_100_moves']:.2f}/100)"
+                    f"{r['tagged']} times (about "
+                    f"{r['per_100_moves']:.1f} per 100 moves)"
                     for r in top)
-                parts.append(f"<p><b>{direction.capitalize()}:</b> "
-                             f"{esc(items)}</p>")
+                verb = ("Tactics you let in" if direction == "allowed"
+                        else "Tactics that were there for you")
+                parts.append(f"<p><b>{verb}:</b> {esc(items)}</p>")
         conv, save = payload.get("conversion") or {}, payload.get("save") or {}
         if conv.get("games"):
             parts.append(
-                f"<p>Conversion {conv['score_pct']:.1f}% "
-                f"(n={conv['games']} games reaching ≥+2.00)"
-                + (f" · save {save['score_pct']:.1f}% "
-                   f"(n={save['games']})" if save.get("games") else "")
-                + "</p>")
+                f"<p>Closing out: {conv['score_pct']:.1f} points per "
+                f"100 clearly-winning games, based on {conv['games']} "
+                f"games"
+                + (f" · fighting back: {save['score_pct']:.1f} points "
+                   f"per 100 clearly-losing games, based on "
+                   f"{save['games']} games" if save.get("games") else "")
+                + ".</p>")
         parts.append("<p class='note'>Motif labels are heuristic board "
                      "geometry, not ground truth; the unclassified "
                      "share is in the full report.</p></div>")
 
     # plan
-    parts.append("<div class='card'><h2>Coaching plan</h2>")
+    plan_title = ("Your plan until " + str(plan.get("retest_date"))
+                  if plan and plan.get("retest_date") else "Your plan")
+    parts.append(f"<div class='card'><h2>{esc(plan_title)}</h2>"
+                 "<p class='meaning'><b>What this means:</b> one focus, "
+                 "small weekly actions, and a date where we check "
+                 "together. <b>What to do:</b> tick these off as you "
+                 "go — consistency beats intensity.</p>")
     if not plan:
         parts.append("<p>No plan yet — run "
                      "<code>blunder-atlas plan</code>.</p>")
     else:
         parts.append(f"<p class='note'>{esc(plan.get('framing', ''))} "
-                     f"Created {esc(str(plan.get('created', '')))}, "
-                     f"re-test {esc(str(plan.get('retest_date', '')))}.</p>")
-        for key, title in (("primary_focus", "Primary focus"),
-                           ("secondary_focus", "Secondary focus")):
+                     f"We re-test on "
+                     f"{esc(str(plan.get('retest_date', '')))} — same "
+                     f"measures, fresh games.</p>")
+        for key, title in (("primary_focus", "Your one focus"),
+                           ("secondary_focus", "Also worth a look")):
             focus = plan.get(key)
             if focus:
                 parts.append(
                     f"<p><b>{title}: {esc(focus['title'])}</b><br>"
                     f"{esc(focus['evidence'])}<br>{esc(focus['action'])}</p>")
         if plan.get("drill_quotas"):
-            parts.append("<h3>Drill quotas</h3><ul>")
+            parts.append("<h3>This week — drills</h3><ul class='actions'>")
             for q in plan["drill_quotas"]:
-                parts.append(f"<li>{q['drills_per_week']}/week — "
+                parts.append(f"<li>☐ {q['drills_per_week']} drills — "
                              f"{esc(q['focus'])} "
                              f"({esc(q['evidence'])})</li>")
             parts.append("</ul>")
         if plan.get("opening_repairs"):
-            parts.append("<h3>Opening repairs</h3><ul>")
+            parts.append("<h3>This week — one opening repair</h3><ul class='actions'>")
             for r in plan["opening_repairs"]:
-                parts.append(f"<li><b>{esc(r['opening'])}</b> — "
+                parts.append(f"<li>☐ <b>{esc(r['opening'])}</b> — "
                              f"{esc(r['evidence'])}. "
                              f"{esc(r['action'])}</li>")
             parts.append("</ul>")
         if plan.get("session_rules"):
-            parts.append("<h3>Session rules</h3><ul>")
+            parts.append("<h3>Session rules that protect your points</h3><ul class='actions'>")
             for r in plan["session_rules"]:
-                parts.append(f"<li>{esc(r['rule'])} "
+                parts.append(f"<li>☐ {esc(r['rule'])} "
                              f"({esc(r['evidence'])})</li>")
             parts.append("</ul>")
         if plan.get("pre_move_checklist"):
-            parts.append("<h3>Pre-move checklist</h3><ol>")
+            parts.append("<h3>Your pre-move check</h3>"
+                         "<p class='meaning'>One breath, then these "
+                         "questions. That's the whole habit.</p><ol>")
             for item in plan["pre_move_checklist"]:
                 parts.append(f"<li>{esc(item)}</li>")
             parts.append("</ol>")
         if plan.get("targets"):
-            parts.append("<h3>Targets by re-test</h3><ul>")
+            parts.append("<h3>What progress will look like</h3><ul>")
             for t in plan["targets"]:
+                unit = ("points per 100 games" if t["unit"] == "%"
+                        else t["unit"])
                 parts.append(
-                    f"<li>{esc(_metric_label(t['metric']))}: "
-                    f"{_fmt(t['from'])} → {_fmt(t['to'])} "
-                    f"{esc(t['unit'])} ({esc(t['evidence'])})</li>")
+                    f"<li>{esc(_metric_label(t['metric']))}: from "
+                    f"about {_fmt(t['from'])} to {_fmt(t['to'])} "
+                    f"{esc(unit)} ({esc(t['evidence'])})</li>")
             parts.append("</ul>")
         for step in plan.get("missing_data_steps") or []:
             parts.append(f"<p class='note'>Next data step: {esc(step)}</p>")
@@ -228,7 +258,11 @@ def render_space_html(profile: dict, games_count: int,
         srs = d.get("srs") or {}
         if not srs.get("due") or srs["due"] <= today:
             due += 1
-    parts.append("<div class='card'><h2>Drill queue</h2>")
+    parts.append("<div class='card'><h2>Your drills</h2>"
+                 "<p class='meaning'><b>What this means:</b> positions "
+                 "from your own games, scheduled so the ones you miss "
+                 "come back. <b>What to do:</b> clear the due ones in "
+                 "short sessions.</p>")
     if drills:
         from collections import Counter
         mix = Counter(f"{d['direction']} {d['motif']}" for d in drills)
@@ -240,8 +274,11 @@ def render_space_html(profile: dict, games_count: int,
         parts.append("<p>No drills yet — generate them from a motif "
                      "run (<code>engine --motifs --drills</code>).</p>")
     parts.append("</div>")
-    parts.append("<p class='note'>Correlations are labeled as "
-                 "correlations. Every number carries its n. "
-                 "Your data lives in a local SQLite database and "
-                 "exports to JSON on demand.</p></body></html>")
+    parts.append(render_glossary_html())
+    parts.append("<p class='note'>Patterns are correlations, not "
+                 "causes — and every number says how many games or "
+                 "moves it is based on. Your data lives in a local "
+                 "database and exports on demand. Small, steady "
+                 "sessions beat heroic ones. See you at the "
+                 "re-test.</p></body></html>")
     return "\n".join(parts)

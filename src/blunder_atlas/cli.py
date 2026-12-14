@@ -326,17 +326,18 @@ def _engine(args) -> int:
     overall = summary["sections"]["overall"][0]
     print(
         f"{summary['games_analyzed']} games · {summary['player_moves']} "
-        f"player moves · ACPL {overall['acpl']} · accuracy est. "
-        f"{overall['accuracy_est']} · blunders/100 "
+        f"player moves · average move quality {overall['acpl']} "
+        f"(lower is better) · move accuracy estimate "
+        f"{overall['accuracy_est']} · big slips per 100 moves "
         f"{overall['blunders_per_100']} · cache hit rate "
         f"{summary['cache']['hit_rate_pct']}%"
     )
     if "motifs" in summary:
         m = summary["motifs"]
         print(
-            f"motifs: {m['candidates']} moves >= {m['threshold_pp']:.0f}pp "
-            f"win% loss · {m['classified_pct']}% classified · "
-            f"{m['other']} other"
+            f"patterns: {m['candidates']:,} moves dropped winning "
+            f"chances by {m['threshold_pp']:.0f}+ points · pattern "
+            f"named in {m['classified_pct']}% · {m['other']:,} other"
         )
         for direction in ("missed", "allowed"):
             top = ", ".join(
@@ -426,7 +427,8 @@ def _space(args) -> int:
     overall = summary["sections"]["overall"][0]
     print(f"{args.username}: {new} new games stored "
           f"({total} total, {len(skipped)} skipped) · "
-          f"score {overall['score_pct']}% over {overall['n']} games")
+          f"{overall['score_pct']} points per 100 games, based on "
+          f"{overall['n']:,} games")
     print(f"plan: {plan['primary_focus']['title']} · "
           f"re-test {plan['retest_date']}")
     print(f"space: {out}\ndatabase: {args.db}")
@@ -470,7 +472,9 @@ def _progress_cmd(args) -> int:
     for r in rows:
         delta = ("first snapshot" if r["delta"] is None
                  else f"{r['delta']:+.2f} {r['direction']}")
-        print(f"{r['metric']}: {r['latest']} ({delta}, n={r['n']})")
+        from .coach import metric_label
+        print(f"{metric_label(r['metric'])}: {r['latest']} "
+              f"({delta}, based on {r['n']})")
     print(f"space: {out}")
     return 0
 
@@ -604,8 +608,9 @@ def main(argv: list[str] | None = None) -> int:
     overall = summary["sections"]["overall"][0]
     print(
         f"{summary['games']} games · {overall['wins']}W/{overall['draws']}D/"
-        f"{overall['losses']}L · score {overall['score_pct']}% "
-        f"(95% CI {overall['ci_low']}–{overall['ci_high']})"
+        f"{overall['losses']}L · {overall['score_pct']} points per "
+        f"100 games (likely range {overall['ci_low']}–"
+        f"{overall['ci_high']})"
     )
     if skipped:
         print(f"skipped {len(skipped)} game(s); reasons in {json_path}")

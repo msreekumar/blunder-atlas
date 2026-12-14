@@ -216,7 +216,7 @@ def test_export_import_round_trip(tmp_path):
 def test_plan_rules_cite_numbers():
     plan = generate_plan(_layer0(), _engine(), today=date(2026, 12, 14))
     assert plan["primary_focus"]["title"] == "Stop allowing hanging pieces"
-    assert "131 tagged" in plan["primary_focus"]["evidence"]
+    assert "131 times" in plan["primary_focus"]["evidence"]
     assert plan["secondary_focus"]["title"] == \
         "Convert winning positions"
     assert "65.5%" in plan["secondary_focus"]["evidence"]

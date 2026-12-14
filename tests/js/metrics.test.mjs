@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 
 import {
   analyzeGames,
+  coachSummary,
+  GLOSSARY,
   bucket,
   daypart,
   fetchUserGames,
@@ -208,4 +210,26 @@ test("fetchUserGames: unknown user and network failure are clean errors", async 
     fetchUserGames("hero", 12, { fetchImpl: boom }),
     (err) => err.code === "network" && /CORS/.test(err.message)
   );
+});
+
+test("coachSummary: strengths first, plain language, no generic praise", () => {
+  const summary = { sections: {
+    overall: [{ label: "all games", n: 4090, score_pct: 51.6, residual_pp: 1.5 }],
+    by_daypart_vs_expected: [
+      { label: "02:00-06:00", n: 1239, score_pct: 48.7, residual_pp: -1.3 },
+      { label: "15:00-19:00", n: 272, score_pct: 59.7, residual_pp: 9.3 }],
+    by_opening: [{ label: "London System", n: 228, score_pct: 55.3 }],
+    after_previous: [{ label: "after a L", n: 1792, score_pct: 51.4 }],
+  } };
+  const c = coachSummary(summary);
+  assert.ok(c.strengths.length >= 3);
+  assert.ok(c.strengths.some((s) => s.title.includes("15:00-19:00")));
+  assert.ok(c.focus.title.includes("02:00-06:00"));
+  const text = JSON.stringify(c);
+  assert.ok(!text.includes("ACPL") && !text.includes("n="));
+  assert.ok(c.accountability.includes("four weeks"));
+  const empty = coachSummary({ sections: { overall: [
+    { label: "all games", n: 5, score_pct: 80, residual_pp: 30 }] } });
+  assert.equal(empty.strengths.length, 0);
+  assert.ok(GLOSSARY.some(([term]) => term === "Points scored"));
 });

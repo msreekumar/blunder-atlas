@@ -7,19 +7,92 @@ const fmt = (n) => Number(n).toLocaleString("en-US");
 const pct = (v) => (v == null ? "—" : `${Number(v).toFixed(1)}%`);
 const signed = (v) => (v == null ? "—" : `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}`);
 const flag = (b) => (b.small_sample
-  ? ' <span class="small-flag" title="Small sample — treat as noise">⚠</span>' : "");
+  ? ' <span class="small-flag" title="Based on few games — treat as a hint">⚠</span>' : "");
 const ci = (b) => `${b.ci_low.toFixed(1)}–${b.ci_high.toFixed(1)}`;
+
+
+/* Coach-voice summary (presentation only; mirrors coach.py rules).
+   Strengths are earned from data with samples cited — never generic. */
+function coachSummary(summary) {
+  const s = summary.sections;
+  const overall = s.overall[0];
+  const strengths = [];
+  if (overall && overall.residual_pp != null && overall.residual_pp >= 1 && overall.n >= 100) {
+    strengths.push({ title: "You outscore your rating",
+      evidence: `${overall.score_pct.toFixed(1)} points per 100 games — about ${Math.abs(overall.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${overall.n.toLocaleString("en-US")} games.` });
+  }
+  const dayparts = (s.by_daypart_vs_expected || []).filter((r) => r.n >= 100 && r.residual_pp != null);
+  const bestDay = dayparts.length ? dayparts.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a)) : null;
+  if (bestDay && bestDay.residual_pp >= 3) {
+    strengths.push({ title: `Your ${bestDay.label} chess is genuinely strong`,
+      evidence: `${bestDay.score_pct.toFixed(1)} points per 100 games in that window — about ${Math.abs(bestDay.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${bestDay.n.toLocaleString("en-US")} games.` });
+  }
+  const openings = (s.by_opening || []).filter((r) => r.n >= 50);
+  if (openings.length) {
+    const best = openings.reduce((a, b) => (b.score_pct > a.score_pct ? b : a));
+    if (best.score_pct >= 55) {
+      strengths.push({ title: `${best.label} suits you`,
+        evidence: `${best.score_pct.toFixed(1)} points per 100 games with it, based on ${best.n.toLocaleString("en-US")} games. Keep trusting it.` });
+    }
+  }
+  const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
+  if (overall && afterLoss && afterLoss.n >= 100 && afterLoss.score_pct >= overall.score_pct - 1) {
+    strengths.push({ title: "Losses don't tilt you",
+      evidence: `After a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games (based on ${afterLoss.n.toLocaleString("en-US")} games), right at your overall ${overall.score_pct.toFixed(1)}. That steadiness is a real asset.` });
+  }
+  let focus = null;
+  const actions = [];
+  if (dayparts.length) {
+    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
+    if (worst.residual_pp <= -1 && bestDay) {
+      focus = { title: `One focus: protect your ${worst.label} window`,
+        evidence: `In that window you score about ${Math.abs(worst.residual_pp).toFixed(0)} fewer points per 100 games than the ratings predicted (based on ${worst.n.toLocaleString("en-US")} games), while ${bestDay.label} is your best chess. Same player, different hour.`,
+        action: "Put your rated games in your strong window where you can, and give the weak window a hard stop. Small rule, real points." };
+      actions.push(focus.action);
+    }
+  }
+  if (!focus && openings.length) {
+    const worst = (s.by_opening || []).filter((r) => r.n >= 30)
+      .reduce((a, b) => (a && a.score_pct < b.score_pct ? a : b), null);
+    if (worst && worst.score_pct < 45) {
+      focus = { title: `One focus: repair ${worst.label}`,
+        evidence: `${worst.score_pct.toFixed(1)} points per 100 games there, based on ${worst.n.toLocaleString("en-US")} games. One line, one idea to fix — not a whole repertoire.`,
+        action: "Look at your last five losses in it. Find the first position you didn't understand. Repair that one idea." };
+      actions.push(focus.action);
+    }
+  }
+  if (bestDay && bestDay.residual_pp >= 3) {
+    actions.push(`Play more of your rated chess in your ${bestDay.label} window — it's where your best chess already lives (based on ${bestDay.n.toLocaleString("en-US")} games).`);
+  }
+  return {
+    headline: strengths.length ? "Here's what I see — the good stuff first."
+                               : "Here's what I see in your games so far.",
+    strengths: strengths.slice(0, 4),
+    focus,
+    weekly_actions: actions.slice(0, 4),
+    accountability: "Come back in about four weeks and run this again. Same measures, fresh games — progress you can actually see, not a vibe.",
+  };
+}
+
+const GLOSSARY = [
+  ["Points scored", "Win = 1 point, draw = ½. 51.6 means 51.6 points per 100 games. Technical name: score %."],
+  ["Better/worse than expected", "Points per 100 games above or below what the two ratings predicted. +9.3 means about 9 extra points per 100 games. Technical name: Elo residual (pp)."],
+  ["Likely range", "The range your true level most plausibly sits in, given how many games we saw. More games, narrower range. Technical name: 95% confidence interval."],
+  ["Based on X games", "How much evidence sits behind a number. ⚠ means based on few games — a hint, not a verdict. Technical name: sample size (n)."],
+  ["Average move quality", "How much the engine thinks you give away on a typical move (100 = one pawn). Lower is better; rough guide only, and it depends on time control. Technical name: ACPL."],
+  ["Blunder / mistake", "A blunder drops your winning chances by 20+ points, a mistake by 10+. One move, one moment — a trainable pattern."],
+];
 
 function bucketTable(rows, { residual = false } = {}) {
   if (!rows || !rows.length) return "<p>No data.</p>";
-  const head = `<tr><th>Bucket</th><th>n</th><th>W/D/L</th><th>Score</th>
-    <th>95% CI</th>${residual ? "<th>Elo exp.</th><th>Residual</th>" : ""}</tr>`;
+  const head = `<tr><th>Group</th><th>Based on (games)</th><th>W/D/L</th><th>Points per 100 games</th>
+    <th>Likely range</th>${residual ? "<th>Expected points</th><th>Better/worse than expected</th>" : ""}</tr>`;
   const body = rows.map((b) => `<tr>
     <td>${esc(b.label)}${flag(b)}</td><td>${fmt(b.n)}</td>
-    <td>${b.wins}/${b.draws}/${b.losses}</td><td>${pct(b.score_pct)}</td>
+    <td>${b.wins}/${b.draws}/${b.losses}</td><td>${b.score_pct.toFixed(1)}</td>
     <td>${ci(b)}</td>
-    ${residual ? `<td>${pct(b.expected_pct)}</td>
-      <td class="${b.residual_pp >= 0 ? "pos" : "neg"}">${signed(b.residual_pp)} pp</td>` : ""}
+    ${residual ? `<td>${b.expected_pct == null ? "—" : b.expected_pct.toFixed(1)}</td>
+      <td class="${b.residual_pp >= 0 ? "pos" : "neg"}">${signed(b.residual_pp)}</td>` : ""}
     </tr>`).join("");
   return `<table>${head}${body}</table>`;
 }
@@ -33,7 +106,7 @@ function residualChart(rows) {
   const max = Math.max(4, ...data.map((b) => Math.abs(b.residual_pp))) * 1.15;
   const zero = labelW + plotW / 2, scale = (plotW / 2) / max;
   const parts = [`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"
-    aria-label="Daypart score residual versus Elo expectation">`];
+    aria-label="Better or worse than expected, by time of day">`];
   parts.push(`<line class="axis" x1="${zero}" y1="6" x2="${zero}" y2="${H - 24}"/>`);
   data.forEach((b, i) => {
     const y = 10 + i * rowH, w = Math.abs(b.residual_pp) * scale;
@@ -43,12 +116,12 @@ function residualChart(rows) {
     parts.push(`<rect class="${b.residual_pp >= 0 ? "bar-pos" : "bar-neg"}"
       x="${x.toFixed(1)}" y="${y}" width="${Math.max(w, 2).toFixed(1)}"
       height="20" rx="4"><title>${esc(b.label)}: ${pct(b.score_pct)} actual
-      vs ${pct(b.expected_pct)} expected, n=${fmt(b.n)}</title></rect>`);
+      points per 100 games vs ${b.expected_pct.toFixed(1)} expected, based on ${fmt(b.n)} games</title></rect>`);
     parts.push(`<text class="tick" x="${labelW + plotW + 8}" y="${y + 16}">
-      ${signed(b.residual_pp)} pp · n=${fmt(b.n)}</text>`);
+      ${signed(b.residual_pp)} · based on ${fmt(b.n)} games</text>`);
   });
   parts.push(`<text class="tick" x="${zero}" y="${H - 6}"
-    text-anchor="middle">0 = exactly Elo expectation</text></svg>`);
+    text-anchor="middle">0 = exactly as ratings predicted</text></svg>`);
   return parts.join("");
 }
 
@@ -61,7 +134,7 @@ function hourChart(rows) {
   const y = (v) => base - ((Math.min(Math.max(v, floor), ceil) - floor) /
     (ceil - floor)) * (base - top);
   const parts = [`<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"
-    aria-label="Score percentage by hour of day">`];
+    aria-label="Points per 100 games by hour of day">`];
   [40, 50, 60].forEach((v) => {
     parts.push(`<line class="grid-line" x1="12" y1="${y(v)}" x2="${W - 12}" y2="${y(v)}"/>
       <text class="tick" x="12" y="${y(v) - 4}">${v}%</text>`);
@@ -72,14 +145,14 @@ function hourChart(rows) {
       y="${y(b.score_pct).toFixed(1)}" width="${(bw - 3).toFixed(1)}"
       height="${(base - y(b.score_pct)).toFixed(1)}" rx="3"
       opacity="${b.small_sample ? 0.35 : 0.92}">
-      <title>${esc(b.label)}: ${pct(b.score_pct)} (95% CI ${ci(b)}), n=${fmt(b.n)}</title></rect>`);
+      <title>${esc(b.label)}: ${b.score_pct.toFixed(1)} points per 100 games (likely range ${ci(b)}), based on ${fmt(b.n)} games</title></rect>`);
     if (i % 3 === 0) {
       parts.push(`<text class="tick" x="${(x + bw / 2).toFixed(1)}" y="${H - 16}"
         text-anchor="middle">${esc(b.label.slice(0, 2))}</text>`);
     }
   });
   parts.push(`<text class="tick" x="${W / 2}" y="${H - 2}"
-    text-anchor="middle">hour of day (local) · faded = small sample</text></svg>`);
+    text-anchor="middle">hour of day (local) · faded = based on few games</text></svg>`);
   return parts.join("");
 }
 
@@ -89,8 +162,33 @@ function openingsCard(rows) {
   const best = sorted.slice(0, 5);
   const worst = sorted.slice(-5).reverse()
     .filter((b) => !best.includes(b));
-  return `<h4>Best</h4>${bucketTable(best)}
-          <h4>Leaking</h4>${bucketTable(worst)}`;
+  return `<h4>Openings that suit you</h4>${bucketTable(best)}
+          <h4>Openings to repair</h4>${bucketTable(worst)}`;
+}
+
+
+function coachCard(summary) {
+  const c = coachSummary(summary);
+  const strengths = c.strengths.length
+    ? `<h3 class="strengths-h">What's already working</h3><ul>` +
+      c.strengths.map((x) => `<li><b>${esc(x.title)}.</b> ${esc(x.evidence)}</li>`).join("") + "</ul>"
+    : "";
+  const focus = c.focus
+    ? `<h3 class="focus-h">${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p>`
+    : "";
+  const actions = c.weekly_actions.length
+    ? `<h3>This week</h3><ul>` + c.weekly_actions.map((a) => `<li>${esc(a)}</li>`).join("") + "</ul>"
+    : "";
+  return `<article class="card coach"><h3>💬 From your coach</h3>
+    <p>${esc(c.headline)}</p>${strengths}${focus}${actions}
+    <p class="accountability">${esc(c.accountability)}</p></article>`;
+}
+
+function glossaryCard() {
+  return `<article class="card glossary"><h3>How to read these numbers</h3>
+    <p class="note">Plain words first; the technical name is there if you want it.</p><dl>` +
+    GLOSSARY.map(([term, def]) => `<dt><b>${esc(term)}</b></dt><dd>${esc(def)}</dd>`).join("") +
+    "</dl></article>";
 }
 
 function render(summary) {
@@ -100,60 +198,65 @@ function render(summary) {
   $("dashboard").innerHTML = `
     <div class="dash-head">
       <h2>${esc(summary.player)}</h2>
-      <span class="meta">${fmt(summary.games)} games · ${period} ·
+      <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
         times in ${esc(summary.timezone)}</span>
     </div>
+    ${coachCard(summary)}
     <div class="kpis">
-      <div class="kpi"><div class="label">Games</div>
+      <div class="kpi"><div class="label">Games reviewed</div>
         <div class="value">${fmt(summary.games)}</div>
-        <div class="sub">${o.wins}W / ${o.draws}D / ${o.losses}L</div></div>
-      <div class="kpi"><div class="label">Score</div>
-        <div class="value">${pct(o.score_pct)}</div>
-        <div class="sub">95% CI ${ci(o)} · Elo exp. ${pct(o.expected_pct)}</div></div>
-      <div class="kpi"><div class="label">Vs expectation</div>
-        <div class="value ${o.residual_pp >= 0 ? "pos" : "neg"}">${signed(o.residual_pp)} pp</div>
-        <div class="sub">actual minus Elo-expected score</div></div>
-      <div class="kpi"><div class="label">Mean accuracy</div>
+        <div class="sub">${o.wins}W / ${o.draws}D / ${o.losses}L — your journey so far</div></div>
+      <div class="kpi"><div class="label">Points scored</div>
+        <div class="value">${o.score_pct.toFixed(1)}</div>
+        <div class="sub">points per 100 games (win = 1, draw = ½) · likely range ${ci(o)}</div></div>
+      <div class="kpi"><div class="label">Better/worse than expected</div>
+        <div class="value ${o.residual_pp >= 0 ? "pos" : "neg"}">${signed(o.residual_pp)}</div>
+        <div class="sub">extra points per 100 games vs what the ratings predicted</div></div>
+      <div class="kpi"><div class="label">Average move accuracy</div>
         <div class="value">${summary.mean_player_accuracy ?? "—"}</div>
         <div class="sub">${summary.accuracy_games
-          ? `over ${fmt(summary.accuracy_games)} games reporting it`
+          ? `based on ${fmt(summary.accuracy_games)} games reporting it`
           : "not reported for these games"}</div></div>
     </div>
     <div class="grid2">
-      <article class="card"><h3>🕐 When you play best — and worst</h3>
-        <p class="note">Daypart score vs Elo expectation. Positive means
-        you outplay your rating then; negative means the opposite. This
-        controls for opponent strength, not for tiredness itself.</p>
+      <article class="card"><h3>🕐 When you play best — and toughest</h3>
+        <p class="note"><b>What this means:</b> extra points per 100
+        games vs what the ratings predicted, by time of day.
+        <b>What to do:</b> rated games in your strong window; a hard
+        stop in the tough one.</p>
         ${residualChart(s.by_daypart_vs_expected)}
         ${bucketTable(s.by_daypart_vs_expected, { residual: true })}
       </article>
-      <article class="card"><h3>Score by hour of day</h3>
-        <p class="note">Hover a bar for n and confidence interval.
-        Late-night volume with a falling score is the classic pattern.</p>
+      <article class="card"><h3>Points by hour of day</h3>
+        <p class="note">Hover a bar for how many games it is based
+        on and its likely range. Faded bars are based on few games.</p>
         ${hourChart(s.by_hour)}
         ${bucketTable(s.by_weekday)}
       </article>
     </div>
     <div class="grid2">
-      <article class="card"><h3>♟ Openings (20+ games)</h3>
+      <article class="card"><h3>♟ Openings (based on 20+ games)</h3>
+          <p class="note"><b>What to do:</b> keep trusting the top lines; repair one idea in a leaking line.</p>
         ${openingsCard(s.by_opening)}</article>
-      <article class="card"><h3>Color &amp; time class</h3>
+      <article class="card"><h3>White, Black, and formats</h3>
         ${bucketTable(s.by_color)}${bucketTable(s.by_time_class)}</article>
     </div>
     <div class="grid2">
-      <article class="card"><h3>🔥 Tilt &amp; sessions</h3>
-        <p class="note">Same-session only. Sessions inferred from game
-        end times with a 60-minute gap rule.</p>
+      <article class="card"><h3>🔥 Steadiness &amp; sessions</h3>
+        <p class="note"><b>What this means:</b> how you score
+        after a loss, and deep into a sitting. Holding steady after
+        a loss is a strength worth naming.</p>
         ${bucketTable(s.after_previous)}
         ${bucketTable(s.by_session_position)}</article>
       <article class="card"><h3>How games end</h3>
         ${bucketTable(s.by_termination)}
-        <h3 style="margin-top:1rem">Daypart within time class</h3>
+        <h3 style="margin-top:1rem">Time of day within each format</h3>
         ${bucketTable(s.by_daypart_time_class, { residual: true })}</article>
     </div>
-    <p class="note" style="color:var(--muted)">Correlations are not
-    causes. ⚠ flags small samples. Full tables, including opponent-rating
-    bands, are in the CLI report.</p>`;
+    ${glossaryCard()}
+    <p class="note" style="color:var(--muted)">Patterns are
+    correlations, not causes. ⚠ means based on few games — a hint,
+    not a verdict. Full tables are in the CLI report.</p>`;
   $("dashboard").classList.remove("hidden");
   $("empty").classList.add("hidden");
 }
