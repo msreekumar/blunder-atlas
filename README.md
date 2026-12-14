@@ -23,13 +23,29 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.5.0 (metadata + engine + motifs + drills; hosted demo is Layer 0)
+## Status: v0.6.0 (personal space: Lichess + profile DB + snapshots + plan + compare; hosted demo is Layer 0)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
+- **Personal space (v0.6, local)**: your gym after the warfare on
+  Chess.com/Lichess. One command imports your games into a local
+  SQLite profile database, banks a dated snapshot, generates a
+  coaching plan from your diagnosis, and renders your space
+  dashboard — journey timeline, progress deltas vs the previous
+  snapshot, latest diagnosis, current plan, drill queue. Everything
+  (games, snapshots, drills, plans) is stored systematically,
+  revisitable, and exportable to JSON. See `docs/VISION.md`.
+- **Player comparison (v0.6)**: enter another player's Chess.com or
+  Lichess name and compare side by side — similarities within stated
+  tolerances, biggest differences with n for both, strengths and
+  weaknesses relative to each other, openings, daypart rhythm,
+  head-to-head record, and engine/motif cuts when both snapshots
+  exist locally.
+- **Lichess import (v0.6)**: public API, no token, NDJSON streaming,
+  serial + cached + 429 backoff, normalized into the same game model.
 - **Drills (v0.5, local)**: puzzles generated from your own classified
   missed/allowed tactic positions — balanced across motifs and
   directions, middlegame-weighted, board-first with guess (SAN or UCI),
@@ -60,9 +76,9 @@ Working now:
   Elo expectation, score by hour, best/leaking openings, color and time
   class, tilt and session patterns, termination breakdown. Runs locally
   via FastAPI, or server-free as a GitHub Pages site from `docs/`.
-- **Ingest** from the Chess.com Published-Data API (public, read-only, no
-  key, serial requests, local cache) and from PGN files (OTB scoresheets,
-  Lichess exports, anything with headers).
+- **Ingest** from the Chess.com Published-Data API and the Lichess
+  public API (both read-only, no key/token, serial requests, local
+  cache) and from PGN files (OTB scoresheets, anything with headers).
 - **Metrics** with n + Wilson 95% CI on score% (win = 1, draw = 0.5):
   overall, hour of day and weekday in your timezone, color, time class,
   opening (minimum-sample filter), opponent rating relative to you,
@@ -224,6 +240,71 @@ CLI's `--due-only`. The hosted Pages demo remains Layer-0 only —
 drills are generated locally from your own games.
 
 
+## Personal space (v0.6)
+
+The gym you visit after playing elsewhere. Local-first: your database
+is one SQLite file (`data/blunder-atlas.db`, gitignored), no account,
+no credentials ever — public usernames only.
+
+```bash
+# arrive: import + snapshot + plan + dashboard in one command
+blunder-atlas space --username YourChessComName --source chesscom --months 12
+blunder-atlas space --username YourLichessName --source lichess --max-games 1000
+# open reports/space.html
+
+# bank an engine/motif report as a dated snapshot
+blunder-atlas snapshot --username YourChessComName --kind motifs \
+    --from reports/engine.json --label "300 rapid, 50k nodes"
+
+# regenerate the coaching plan / view progress deltas
+blunder-atlas plan --username YourChessComName
+blunder-atlas progress --username YourChessComName
+
+# compare with a friend (any two public usernames)
+blunder-atlas compare --player YourChessComName --vs TheirName --months 12
+blunder-atlas compare --player You --vs Them --source lichess
+
+# export everything (games metadata, snapshots, drills, plans)
+blunder-atlas export --username YourChessComName --out reports/export.json
+```
+
+How it fits together:
+
+- **Database** (`profile.py`): profiles, games deduplicated by
+  source+id across Chess.com/Lichess/PGN, dated snapshots
+  (layer0/engine/motifs JSON payloads), drills with spaced-repetition
+  state, coaching plans. Schema is idempotent-migrated; export is
+  versioned JSON (`blunder-atlas-export`, schema_version 1; PGN text
+  excluded) and can be re-imported — no lock-in.
+- **Snapshots + progress**: every review is dated, so the dashboard
+  shows latest vs previous for score%, Elo residual, ACPL, blunder
+  rate, conversion/save, and each motif rate — deltas with n, and an
+  honest "first snapshot banked" until a second review exists.
+- **Coaching plan** (`plan.py`): rule-based and explainable. Primary
+  focus from your top allowed motif (or phase leak), secondary from
+  conversion/missed motifs, drill quotas per week, opening repairs
+  (n≥30, clearly leaking), session rules from daypart/tilt data, a
+  pre-move checklist tailored to your top motifs, measurable targets,
+  and a re-test date four weeks out. Every recommendation cites the
+  number that triggered it; missing layers say what to run first.
+  Thinking-system framing: habits and checks over memorization.
+- **Comparison** (`compare.py`): Layer-0 side by side for any two
+  public usernames — score% + CI, color split, time-class mix,
+  daypart rhythm, best/leaking openings, tilt, termination — plus
+  head-to-head from imported games. Similarities are metrics within
+  a stated tolerance; differences are the largest gaps with n for
+  both and small-sample flags (excluded from verdicts). Engine/motif
+  cuts appear only when both players already have local snapshots;
+  a comparison never runs fresh engine analysis on the opponent.
+- **Lichess** (`lichess.py`): `GET /api/games/user/{username}` NDJSON,
+  descriptive User-Agent, local cache, 429 backoff. Variants and
+  result-less games are skipped with reasons, never guessed.
+
+The hosted Pages demo remains the front door (Layer-0 in the browser,
+nothing stored); the personal space is the house, on your machine.
+Cloud sync is a later, optional layer — see `docs/VISION.md`.
+
+
 ## Architecture
 
 ```
@@ -235,11 +316,17 @@ src/blunder_atlas/
   engine.py    Stockfish UCI, eval cache, per-move classification
   motifs.py    Layer-2 tactic-motif classifier (missed vs allowed)
   drills.py    Layer-3 drills from motif positions + SM-2-lite SRS
+  lichess.py   Lichess public-API ingest (NDJSON, cached, 429 backoff)
+  profile.py   SQLite profile database, snapshots, progress, export
+  plan.py      rule-based coaching-plan generator (number-cited)
+  space.py     personal-space dashboard HTML
+  compare.py   player-vs-player comparison + HTML
   engine_report.py  Layer-1 HTML report
   report.py    self-contained HTML report
   web.py       FastAPI app (optional [web] extra) + JSON API
   static/      dashboard UI (HTML/CSS/JS, no external assets)
-  cli.py       argparse CLI (analyze + engine + drills + serve)
+  cli.py       argparse CLI (analyze + engine + drills + serve +
+               space/plan/progress/export/snapshot/compare)
 ```
 
 ```
@@ -275,13 +362,15 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 
 ## Roadmap
 
-- **v0.4** — Board viewer for motif examples in the dashboard.
-- Lichess import.
+- **Phase 2 — the gym floor**: board viewer, opening-repair packs,
+  session rules/streaks, monthly re-test ritual.
+- **Phase 3 — anywhere**: Stockfish WASM in the hosted demo;
+  optional accounts + sync. See `docs/VISION.md`.
 
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
-the server-free public demo in v0.1.2, the engine layer in v0.2, and
-the motif classifier in v0.3, and drills in v0.5. The hosted demo is Layer-0 only;
-Stockfish WASM in the browser is a possible future step.)
+the server-free public demo in v0.1.2, the engine layer in v0.2,
+the motif classifier in v0.3, drills in v0.5, and the personal space
+in v0.6. The hosted demo is Layer-0 only.)
 
 ## License
 

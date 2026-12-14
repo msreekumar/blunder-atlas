@@ -85,7 +85,34 @@
   `drills --from <motif-json>`
 - Tagline: "your personal chess coach, trained on your own games"
   (name stays Blunder Atlas)
-- Still future: Lichess import
+## v0.6 — Personal space, Phase 1 (shipped)
+- Lichess public-API import (NDJSON, no token, serial + cached +
+  429 backoff), normalized into the shared Game model
+- SQLite profile database (`data/blunder-atlas.db`, gitignored):
+  profiles, deduplicated games across sources, dated snapshots
+  (layer0/engine/motifs), drills + SRS state, coaching plans;
+  versioned JSON export + re-import, no credentials ever
+- `blunder-atlas space`: import → Layer-0 snapshot → coaching plan →
+  personal-space dashboard (journey timeline, progress deltas vs
+  previous snapshot with n, latest diagnosis, plan, drill queue)
+- Coaching-plan generator: rule-based, every recommendation cites
+  its number; primary/secondary focus, drill quotas, opening
+  repairs, session rules, tailored pre-move checklist, measurable
+  targets, +4-week re-test; thinking-system framing
+- Player comparison: any two public Chess.com/Lichess usernames,
+  similarities within stated tolerances, largest differences with n
+  for both, relative strengths/weaknesses, openings/daypart/
+  time-class, head-to-head; engine/motif cuts only when both
+  snapshots exist locally
+- CLI: space / plan / progress / export / snapshot / compare;
+  drills can save into the profile database (`drills --db`)
+- Vision in `docs/VISION.md`: local-first gym, hosted demo as
+  front door, cloud sync later/optional
+
+## Phase 2 — the gym floor (next)
+- Board viewer for blunder/drill positions in the dashboard
+- Opening-repair packs from leaking lines; session rules + streaks
+- Monthly re-test ritual (snapshot diff as the headline)
 
 ## Future — browser engine
 - Stockfish WASM in the hosted demo so the public page gets engine +
