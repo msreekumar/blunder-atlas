@@ -24,7 +24,22 @@ import {
   round1,
   sessionPositions,
   wilsonCi,
+  STORAGE_KEYS,
+  MAX_SAVED_ANALYSES,
+  loadPrefs,
+  savePrefs,
+  saveAnalysis,
+  loadAnalyses,
+  latestAnalysis,
+  loadDrillProgress,
+  saveDrillProgress,
+  forgetAllData,
+  exportSavedState,
+  importSavedState,
+  progressDelta,
+  savedAnalysisStatus,
 } from "../../docs/app.js";
+import { readFileSync } from "node:fs";
 
 const game = (over = {}) => ({
   source: "chesscom",
@@ -314,4 +329,133 @@ test("starter drills: answer checking SAN/UCI, board parsing", () => {
     assert.ok(turn === "w" || turn === "b");
   }
   assert.equal(normalizeDrillGuess("0-0+"), "o-o");
+});
+
+
+/* Returning-visitor storage (v0.7.1) */
+function fakeStorage({ quotaBytes = Infinity } = {}) {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => {
+      const next = new Map(map); next.set(k, String(v));
+      const size = [...next.values()].reduce((a, s) => a + s.length, 0);
+      if (size > quotaBytes) throw new Error("QuotaExceededError");
+      map.set(k, String(v));
+    },
+    removeItem: (k) => map.delete(k),
+    keys: () => [...map.keys()],
+    _map: map,
+  };
+}
+const summaryFixture = (score = 51.6, n = 1000) => ({
+  player: "tester", months: 12, timezone: "America/Los_Angeles", games: n,
+  sections: {
+    overall: [{ label: "all games", n, wins: 500, draws: 32, losses: n - 532,
+      score_pct: score, ci_low: score - 3, ci_high: score + 3,
+      small_sample: false, expected_pct: 50, residual_pp: score - 50 }],
+    by_daypart_vs_expected: [
+      { label: "15:00-19:00", n: 200, score_pct: 58, residual_pp: 8 },
+      { label: "02:00-06:00", n: 400, score_pct: 46, residual_pp: -4 }],
+    by_opening: [
+      { label: "Slav Defense", n: 60, score_pct: 41.2 },
+      { label: "London System", n: 200, score_pct: 55.3 }],
+  },
+});
+const entryFixture = (user, savedAt, score) => ({
+  username: user, months: 12, tz: "America/Los_Angeles", savedAt,
+  games: 1000, summary: summaryFixture(score), repairs: [],
+  coach: { focus: "One focus", target: "target", retestDate: "2027-01-11" },
+  plan: { retestDate: "2027-01-11", target: "target", text: "deal" },
+});
+
+test("storage: prefs + analysis save/restore, previous kept for delta", () => {
+  const s = fakeStorage();
+  assert.equal(loadPrefs(s), null);
+  savePrefs(s, { username: "tester", months: 12, tz: "UTC" });
+  assert.deepEqual(loadPrefs(s), { username: "tester", months: 12, tz: "UTC" });
+  const first = saveAnalysis(s, entryFixture("tester", "2026-12-01T00:00:00Z", 50));
+  assert.equal(first.ok, true);
+  const second = saveAnalysis(s, entryFixture("tester", "2026-12-14T00:00:00Z", 51.6));
+  assert.equal(second.ok, true);
+  assert.equal(second.entry.previousSavedAt, "2026-12-01T00:00:00Z");
+  assert.equal(latestAnalysis(s).summary.sections.overall[0].score_pct, 51.6);
+  const delta = progressDelta(second.entry.previousSummary, second.entry.summary);
+  assert.ok(delta.lines[0].includes("50.0 → 51.6"));
+  assert.ok(delta.lines.some((l) => l.includes("best window is still 15:00-19:00")));
+  assert.ok(delta.lines.some((l) => l.includes("Slav Defense is still")));
+  assert.ok(delta.note.includes("overlap"));
+});
+
+test("storage: prune to cap, quota prunes oldest, corruption cleared", () => {
+  const s = fakeStorage();
+  for (let i = 0; i < MAX_SAVED_ANALYSES + 3; i++) {
+    saveAnalysis(s, entryFixture(`user${i}`,
+      `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z`, 50));
+  }
+  assert.equal(Object.keys(loadAnalyses(s)).length, MAX_SAVED_ANALYSES);
+  assert.equal(latestAnalysis(s).username, `user${MAX_SAVED_ANALYSES + 2}`);
+
+  const tiny = fakeStorage({ quotaBytes: 4000 });
+  const r1 = saveAnalysis(tiny, entryFixture("a", "2026-12-01T00:00:00Z", 50));
+  const r2 = saveAnalysis(tiny, entryFixture("b", "2026-12-02T00:00:00Z", 51));
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true); // oldest pruned to fit quota
+  assert.equal(latestAnalysis(tiny).username, "b");
+
+  s.setItem(STORAGE_KEYS.analyses, "{not json");
+  assert.deepEqual(loadAnalyses(s), {});
+  assert.equal(s.getItem(STORAGE_KEYS.analyses), null); // cleared safely
+  s.setItem(STORAGE_KEYS.prefs, JSON.stringify({ version: 999, username: "x" }));
+  assert.equal(loadPrefs(s), null); // version mismatch ignored + cleared
+  assert.equal(s.getItem(STORAGE_KEYS.prefs), null);
+});
+
+test("storage: drills, export/import round-trip, forget everything", () => {
+  const s = fakeStorage();
+  savePrefs(s, { username: "tester", months: 6, tz: "UTC" });
+  saveAnalysis(s, entryFixture("tester", "2026-12-14T00:00:00Z", 51.6));
+  saveDrillProgress(s, { index: 3, score: 2, answered: true,
+    finished: false, bestScore: 5, completedCount: 1 });
+  assert.equal(loadDrillProgress(s).index, 3);
+  assert.equal(loadDrillProgress(s).answered, true);
+  s.setItem("blunder-atlas-week:tester", JSON.stringify({ "session-window": true }));
+  s.setItem("unrelated", "keep me");
+  const exported = exportSavedState(s);
+  assert.equal(exported.kind, "blunder-atlas-browser-state");
+  const s2 = fakeStorage();
+  const result = importSavedState(s2, exported);
+  assert.equal(result.analyses, 1);
+  assert.equal(loadPrefs(s2).username, "tester");
+  assert.equal(loadDrillProgress(s2).bestScore, 5);
+  assert.ok(s2.getItem("blunder-atlas-week:tester").includes("session-window"));
+  assert.throws(() => importSavedState(s2, { kind: "nope" }), /not a Blunder Atlas/);
+  const removed = forgetAllData(s);
+  assert.ok(removed >= 4);
+  assert.equal(loadPrefs(s), null);
+  assert.equal(latestAnalysis(s), null);
+  assert.equal(s.getItem("unrelated"), "keep me"); // only our keys
+});
+
+test("storage: staleness and re-test due", () => {
+  const entry = entryFixture("tester", "2026-12-01T00:00:00Z", 50);
+  assert.equal(savedAnalysisStatus(entry, new Date("2026-12-05T00:00:00Z")).stale, false);
+  assert.equal(savedAnalysisStatus(entry, new Date("2026-12-20T00:00:00Z")).stale, true);
+  assert.equal(savedAnalysisStatus(entry, new Date("2027-01-11T00:00:00Z")).retestDue, true);
+});
+
+test("mobile CSS: viewport, tap targets, no fixed overflow widths", () => {
+  const html = readFileSync(new URL("../../docs/index.html", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../docs/app.css", import.meta.url), "utf8");
+  assert.ok(html.includes('name="viewport" content="width=device-width, initial-scale=1"'));
+  assert.ok(css.includes("@media (max-width:640px)"));
+  assert.ok(css.includes("overflow-x:clip"));
+  assert.ok(css.includes("env(safe-area-inset-left)"));
+  assert.ok(/input,select,button\{font-size:16px\}/.test(css));
+  assert.ok(css.includes("min-height:48px"));
+  assert.ok(css.includes(".table-scroll{overflow-x:auto"));
+  assert.ok(css.includes("width:min(100%,92vw)"));
+  assert.ok(css.includes("minmax(min(320px,100%),1fr)"));
+  assert.ok(!/(^|[^-])width:\s*(7\d\d|[89]\d\d|\d{4,})px/.test(css),
+    "no fixed widths wider than a phone viewport");
 });

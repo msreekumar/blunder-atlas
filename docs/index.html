@@ -53,14 +53,15 @@
       <button id="submit" type="submit">Meet my coach</button>
     </form>
     <p class="hint">🔒 Privacy: games are fetched directly from Chess.com
-    to your browser and analyzed on this page. Nothing is sent to or
-    stored by this site — there is no server. Public data only, no login.
-    Long histories fetch month by month, so “all history” can take a
-    while.</p>
+    to your browser and analyzed on this page. There is no server and no
+    account. To save you redoing this, your last review summary (not your
+    raw games), checklist, and drill progress are kept only in this
+    browser — clear them anytime below. Public data only, no login.</p>
   </div>
 </header>
 
 <main id="main" aria-live="polite">
+  <section id="welcome" class="welcome hidden" role="status"></section>
   <section id="status" class="status hidden" role="status">
     <div class="progress-track" aria-hidden="true">
       <div id="progress-bar" class="progress-bar"></div>
@@ -82,10 +83,23 @@
         personal drill pack is built from your own games locally.</p></article>
     </div>
   </section>
+  <section class="saved-data card" aria-label="Saved data controls">
+    <h2>Your saved space on this device</h2>
+    <p>Returning visitors pick up where they left off: last review,
+    week checklist, and drill progress live in this browser only.
+    Nothing is sent to a server; clearing browser data erases it.</p>
+    <div class="saved-actions">
+      <button type="button" id="export-state" class="secondary">Export saved state</button>
+      <label class="import-label" for="import-state-file">Import saved state</label>
+      <input id="import-state-file" type="file" accept="application/json,.json" class="visually-hidden">
+      <button type="button" id="forget-data" class="secondary">Forget my data on this device</button>
+    </div>
+    <p id="saved-data-status" class="note" aria-live="polite"></p>
+  </section>
 </main>
 
 <footer>
-  <p>Blunder Atlas v0.7.0 · your personal chess coach, trained
+  <p>Blunder Atlas v0.7.1 · your personal chess coach, trained
   on your own games · points count win = 1, draw = ½ · ⚠ = based on
   few games, a hint not a verdict ·
   <a href="https://github.com/msreekumar/blunder-atlas">Source on GitHub</a></p>

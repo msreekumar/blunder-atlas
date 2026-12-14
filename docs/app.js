@@ -650,6 +650,248 @@ export function boardSquares(fen) {
   return { rows, turn: turn || "w" };
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Returning-visitor storage (v0.7.1, local-first, no accounts).      */
+/* Only preferences, analysis *summaries* (never raw games), the     */
+/* week checklist, and drill progress are kept, in this browser's    */
+/* localStorage under versioned keys. Nothing is sent to a server.   */
+/* ------------------------------------------------------------------ */
+export const STORAGE_VERSION = 1;
+export const STORAGE_KEYS = {
+  prefs: "blunder-atlas:v1:prefs",
+  analyses: "blunder-atlas:v1:analyses",
+  drills: "blunder-atlas:v1:drills",
+  weekPrefix: "blunder-atlas-week:",
+};
+export const MAX_SAVED_ANALYSES = 5;
+export const MAX_ANALYSES_BYTES = 1_500_000;
+
+function storageGet(storage, key) {
+  try { return storage?.getItem(key) ?? null; } catch { return null; }
+}
+function storageSet(storage, key, value) {
+  storage.setItem(key, value); // may throw quota — callers handle
+}
+function storageRemove(storage, key) {
+  try { storage?.removeItem(key); } catch { /* ignore */ }
+}
+function readVersioned(storage, key, fallback) {
+  const raw = storageGet(storage, key);
+  if (raw == null) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.version !== STORAGE_VERSION) {
+      storageRemove(storage, key); // version mismatch: clear safely
+      return fallback;
+    }
+    return parsed;
+  } catch {
+    storageRemove(storage, key); // corrupted: clear safely
+    return fallback;
+  }
+}
+function allStorageKeys(storage) {
+  const keys = [];
+  try {
+    if (typeof storage?.keys === "function") return [...storage.keys()];
+    for (let i = 0; i < (storage?.length || 0); i++) keys.push(storage.key(i));
+  } catch { /* ignore */ }
+  return keys.filter(Boolean);
+}
+
+export function loadPrefs(storage) {
+  const prefs = readVersioned(storage, STORAGE_KEYS.prefs, null);
+  if (!prefs || typeof prefs.username !== "string") return null;
+  return { username: prefs.username, months: prefs.months ?? 12,
+           tz: prefs.tz || "America/Los_Angeles" };
+}
+export function savePrefs(storage, prefs) {
+  try {
+    storageSet(storage, STORAGE_KEYS.prefs,
+      JSON.stringify({ version: STORAGE_VERSION, ...prefs }));
+    return true;
+  } catch { return false; }
+}
+
+export function analysisKey(username, months, tz) {
+  return [String(username || "").trim().toLowerCase(),
+          months == null ? "all" : String(months), tz].join("|");
+}
+export function loadAnalyses(storage) {
+  const data = readVersioned(storage, STORAGE_KEYS.analyses, null);
+  if (!data || typeof data.entries !== "object" || !data.entries) return {};
+  // Drop malformed entries rather than trusting them.
+  return Object.fromEntries(Object.entries(data.entries).filter(([, e]) =>
+    e && typeof e.savedAt === "string" && e.summary?.sections?.overall?.[0]));
+}
+export function latestAnalysis(storage) {
+  const entries = Object.values(loadAnalyses(storage));
+  if (!entries.length) return null;
+  return entries.sort((a, b) => b.savedAt.localeCompare(a.savedAt))[0];
+}
+function pruneAnalyses(entries, keepKey) {
+  const sorted = Object.entries(entries)
+    .sort((a, b) => b[1].savedAt.localeCompare(a[1].savedAt));
+  const kept = {};
+  let bytes = 0;
+  for (const [key, entry] of sorted) {
+    const size = JSON.stringify(entry).length;
+    if (Object.keys(kept).length >= MAX_SAVED_ANALYSES && key !== keepKey) continue;
+    if (bytes + size > MAX_ANALYSES_BYTES && key !== keepKey &&
+        Object.keys(kept).length) continue;
+    kept[key] = entry;
+    bytes += size;
+  }
+  return kept;
+}
+export function saveAnalysis(storage, entry) {
+  const key = analysisKey(entry.username, entry.months, entry.tz);
+  const entries = loadAnalyses(storage);
+  const existing = entries[key];
+  const stored = { ...entry };
+  if (existing && existing.savedAt !== entry.savedAt) {
+    stored.previousSummary = existing.summary;
+    stored.previousSavedAt = existing.savedAt;
+  }
+  entries[key] = stored;
+  let toWrite = pruneAnalyses(entries, key);
+  // Quota: prune oldest entries one at a time and retry; never throw.
+  for (;;) {
+    try {
+      storageSet(storage, STORAGE_KEYS.analyses,
+        JSON.stringify({ version: STORAGE_VERSION, entries: toWrite }));
+      return { ok: true, key, entry: stored, kept: Object.keys(toWrite).length };
+    } catch {
+      const others = Object.keys(toWrite).filter((k) => k !== key)
+        .sort((a, b) => toWrite[a].savedAt.localeCompare(toWrite[b].savedAt));
+      if (!others.length) return { ok: false, key, entry: stored, kept: 0 };
+      delete toWrite[others[0]];
+    }
+  }
+}
+export function removeAnalysis(storage, username, months, tz) {
+  const entries = loadAnalyses(storage);
+  delete entries[analysisKey(username, months, tz)];
+  try {
+    if (Object.keys(entries).length) {
+      storageSet(storage, STORAGE_KEYS.analyses,
+        JSON.stringify({ version: STORAGE_VERSION, entries }));
+    } else storageRemove(storage, STORAGE_KEYS.analyses);
+    return true;
+  } catch { return false; }
+}
+
+export function loadDrillProgress(storage) {
+  const data = readVersioned(storage, STORAGE_KEYS.drills, null);
+  if (!data) return null;
+  const index = Math.min(Math.max(0, data.index | 0), STARTER_DRILLS.length - 1);
+  return { index, score: Math.max(0, data.score | 0),
+           finished: Boolean(data.finished), answered: Boolean(data.answered),
+           bestScore: Math.max(0, data.bestScore | 0),
+           completedCount: Math.max(0, data.completedCount | 0),
+           lastPlayed: data.lastPlayed || null };
+}
+export function saveDrillProgress(storage, progress) {
+  try {
+    storageSet(storage, STORAGE_KEYS.drills, JSON.stringify({
+      version: STORAGE_VERSION, ...progress,
+      lastPlayed: new Date().toISOString(),
+    }));
+    return true;
+  } catch { return false; }
+}
+
+export function forgetAllData(storage) {
+  let removed = 0;
+  for (const key of allStorageKeys(storage)) {
+    if (key.startsWith("blunder-atlas:") ||
+        key.startsWith(STORAGE_KEYS.weekPrefix)) {
+      storageRemove(storage, key);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+export function exportSavedState(storage) {
+  const week = {};
+  for (const key of allStorageKeys(storage)) {
+    if (key.startsWith(STORAGE_KEYS.weekPrefix)) {
+      try { week[key.slice(STORAGE_KEYS.weekPrefix.length)] =
+        JSON.parse(storageGet(storage, key) || "{}"); } catch { /* skip */ }
+    }
+  }
+  return {
+    kind: "blunder-atlas-browser-state", version: STORAGE_VERSION,
+    exportedAt: new Date().toISOString(),
+    prefs: loadPrefs(storage), analyses: loadAnalyses(storage),
+    drills: loadDrillProgress(storage), week,
+  };
+}
+export function importSavedState(storage, data) {
+  if (!data || data.kind !== "blunder-atlas-browser-state" ||
+      data.version !== STORAGE_VERSION) {
+    throw new Error("That file is not a Blunder Atlas saved-state export (or is from an incompatible version).");
+  }
+  if (data.prefs) savePrefs(storage, data.prefs);
+  const entries = pruneAnalyses(
+    Object.fromEntries(Object.entries(data.analyses || {}).filter(([, e]) =>
+      e && typeof e.savedAt === "string" && e.summary?.sections?.overall?.[0])),
+    null);
+  try {
+    storageSet(storage, STORAGE_KEYS.analyses,
+      JSON.stringify({ version: STORAGE_VERSION, entries }));
+  } catch { throw new Error("Saved state is too large for this browser's storage."); }
+  if (data.drills) saveDrillProgress(storage, data.drills);
+  for (const [user, checks] of Object.entries(data.week || {})) {
+    try { storageSet(storage, STORAGE_KEYS.weekPrefix + user,
+      JSON.stringify(checks)); } catch { /* best effort */ }
+  }
+  return { analyses: Object.keys(entries).length };
+}
+
+function bestWindow(summary) {
+  const rows = (summary?.sections?.by_daypart_vs_expected || [])
+    .filter((r) => r.n >= 100 && r.residual_pp != null);
+  return rows.length
+    ? rows.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a)) : null;
+}
+function leakingOpening(summary) {
+  const rows = (summary?.sections?.by_opening || []).filter((r) => r.n >= 30);
+  return rows.length
+    ? rows.reduce((a, b) => (b.score_pct < a.score_pct ? b : a)) : null;
+}
+export function progressDelta(previous, current) {
+  if (!previous?.sections?.overall?.[0] || !current?.sections?.overall?.[0]) {
+    return null;
+  }
+  const lines = [];
+  const p0 = previous.sections.overall[0], c0 = current.sections.overall[0];
+  const dPoints = round1(c0.score_pct - p0.score_pct);
+  lines.push(`Points scored ${p0.score_pct.toFixed(1)} → ${c0.score_pct.toFixed(1)} per 100 games (${dPoints >= 0 ? "+" : ""}${dPoints.toFixed(1)}), based on ${c0.n.toLocaleString("en-US")} games now vs ${p0.n.toLocaleString("en-US")} then.`);
+  const pb = bestWindow(previous), cb = bestWindow(current);
+  if (pb && cb) {
+    lines.push(pb.label === cb.label
+      ? `Your best window is still ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected, was ${pb.residual_pp >= 0 ? "+" : ""}${pb.residual_pp.toFixed(1)}).`
+      : `Your best window moved from ${pb.label} to ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected).`);
+  }
+  const pl = leakingOpening(previous), cl = leakingOpening(current);
+  if (pl && cl) {
+    lines.push(pl.label === cl.label
+      ? `${cl.label} is still the opening to repair: ${pl.score_pct.toFixed(1)} → ${cl.score_pct.toFixed(1)} points per 100 games.`
+      : `The opening to repair changed from ${pl.label} (${pl.score_pct.toFixed(1)}) to ${cl.label} (${cl.score_pct.toFixed(1)} points per 100 games).`);
+  }
+  return { lines,
+    note: "Periods overlap, so treat this as a gentle trend, not a before/after experiment." };
+}
+export function savedAnalysisStatus(entry, now = new Date()) {
+  if (!entry?.savedAt) return { stale: false, retestDue: false, ageDays: null };
+  const ageDays = Math.floor((now - new Date(entry.savedAt)) / 86400000);
+  const retest = entry.coach?.retestDate;
+  return { ageDays, stale: ageDays > 7,
+           retestDue: Boolean(retest && retest <= now.toISOString().slice(0, 10)) };
+}
+
 /* ------------------------------------------------------------------ */
 /* Fetching (serial, one month at a time — Chess.com API courtesy)     */
 /* ------------------------------------------------------------------ */
@@ -768,7 +1010,7 @@ if (typeof document !== "undefined") {
       ${residual ? `<td>${b.expected_pct == null ? "—" : b.expected_pct.toFixed(1)}</td>
         <td class="${b.residual_pp >= 0 ? "pos" : "neg"}">${signed(b.residual_pp)}</td>` : ""}
       </tr>`).join("");
-    return `<table>${head}${body}</table>`;
+    return `<div class="table-scroll"><table>${head}${body}</table></div>`;
   }
 
   function residualChart(rows) {
@@ -893,7 +1135,11 @@ if (typeof document !== "undefined") {
 
   const PIECE_GLYPHS = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙",
                          k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
-  let drillState = { index: 0, score: 0, answered: false, finished: false };
+  const savedDrills = loadDrillProgress(localStorage);
+    drillState = savedDrills
+      ? { index: savedDrills.index, score: savedDrills.score,
+          answered: Boolean(savedDrills.answered), finished: savedDrills.finished }
+      : { index: 0, score: 0, answered: false, finished: false };
   function boardHtml(fen) {
     const { rows, turn } = boardSquares(fen);
     const ranks = turn === "b" ? [...rows].reverse() : rows;
@@ -937,8 +1183,8 @@ if (typeof document !== "undefined") {
         <button type="button" id="drill-check">Check</button>
         <button type="button" id="drill-reveal" class="secondary">Reveal</button>
       </div>
-      <p id="drill-feedback" class="drill-feedback" aria-live="polite"></p>
-      <button type="button" id="drill-next" class="secondary hidden">Next drill →</button>
+      <p id="drill-feedback" class="drill-feedback" aria-live="polite">${drillState.answered ? "Welcome back — you already answered this one. Tap Next when ready." : ""}</p>
+      <button type="button" id="drill-next" class="secondary ${drillState.answered ? "" : "hidden"}">Next drill →</button>
       </div></div>
       <p class="note">These are starter drills. Drills built from
       <em>your own</em> missed and allowed tactics need engine
@@ -947,6 +1193,14 @@ if (typeof document !== "undefined") {
       browser Stockfish is the next phase, so they can live right here.</p>
       </article>`;
   }
+  function persistDrills() {
+    const prev = loadDrillProgress(localStorage) || {};
+    saveDrillProgress(localStorage, {
+      ...drillState,
+      bestScore: Math.max(prev.bestScore || 0, drillState.score),
+      completedCount: prev.completedCount || 0,
+    });
+  }
   function wireDrills() {
     const d = STARTER_DRILLS[drillState.index];
     const feedback = $("drill-feedback");
@@ -954,6 +1208,7 @@ if (typeof document !== "undefined") {
       if (drillState.answered) return;
       drillState.answered = true;
       if (correct) drillState.score += 1;
+      persistDrills();
       feedback.innerHTML = (correct
         ? `<b class="pos">✓ Exactly.</b> `
         : revealed ? `<b>Here's the idea.</b> `
@@ -977,18 +1232,25 @@ if (typeof document !== "undefined") {
       if (drillState.index === STARTER_DRILLS.length - 1) drillState.finished = true;
       else drillState.index += 1;
       drillState.answered = false;
+      if (drillState.finished) {
+        const prev = loadDrillProgress(localStorage) || {};
+        saveDrillProgress(localStorage, { ...drillState,
+          bestScore: Math.max(prev.bestScore || 0, drillState.score),
+          completedCount: (prev.completedCount || 0) + 1 });
+      } else persistDrills();
       $("drills-slot").innerHTML = drillCard();
       wireDrills();
     });
     $("drill-restart")?.addEventListener("click", () => {
       drillState = { index: 0, score: 0, answered: false, finished: false };
+      persistDrills();
       $("drills-slot").innerHTML = drillCard();
       wireDrills();
     });
   }
 
-  function accountabilityCard(summary, repairs) {
-    const plan = accountabilityPlan(summary, repairs);
+  function accountabilityCard(summary, repairs, planOverride = null) {
+    const plan = planOverride || accountabilityPlan(summary, repairs);
     return `<article class="card accountability-card"><h2>🤝 Our deal</h2>
       <p>${esc(plan.text)}</p>
       <p class="note">Accountability is kind here: same measures,
@@ -1003,23 +1265,28 @@ if (typeof document !== "undefined") {
       "</dl></article>";
   }
 
-  function render(summary, games = []) {
+  function render(summary, games = [], options = {}) {
     const s = summary.sections;
     const o = s.overall[0];
-    const repairs = openingRepairs(games);
+    const repairs = options.repairs || openingRepairs(games);
     const period = summary.months ? `last ${summary.months} months` : "all history";
-    drillState = { index: 0, score: 0, answered: false, finished: false };
+    const savedDrills = loadDrillProgress(localStorage);
+    drillState = savedDrills
+      ? { index: savedDrills.index, score: savedDrills.score,
+          answered: Boolean(savedDrills.answered), finished: savedDrills.finished }
+      : { index: 0, score: 0, answered: false, finished: false };
     $("dashboard").innerHTML = `
       <div class="dash-head">
         <h2>Welcome back, ${esc(summary.player)}</h2>
         <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
           times in ${esc(summary.timezone)}</span>
       </div>
+      ${options.deltaHtml || ""}
       ${coachCard(summary)}
       ${weekCard(summary, repairs)}
       ${openingRepairCards(repairs)}
       <div id="drills-slot">${drillCard()}</div>
-      ${accountabilityCard(summary, repairs)}
+      ${accountabilityCard(summary, repairs, options.plan || null)}
       <details class="numbers">
         <summary>See the numbers behind this</summary>
         <p class="note">Every table the coach read, in plain language.
@@ -1095,14 +1362,63 @@ if (typeof document !== "undefined") {
 
   const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,24}$/;
 
-  async function analyze(event) {
-    event.preventDefault();
-    const username = $("username").value.trim();
-    const monthsRaw = $("months").value;
-    const months = monthsRaw === "" ? null : Number(monthsRaw);
-    const tz = $("tz").value === "__local"
-      ? Intl.DateTimeFormat().resolvedOptions().timeZone
-      : $("tz").value;
+  function deltaHtml(entry) {
+    if (!entry?.previousSummary) return "";
+    const delta = progressDelta(entry.previousSummary, entry.summary);
+    if (!delta) return "";
+    const when = entry.previousSavedAt
+      ? new Date(entry.previousSavedAt).toLocaleDateString() : "last time";
+    return `<article class="card since"><h2>🌱 Since last time (${esc(when)})</h2>` +
+      delta.lines.map((line) => `<p>${esc(line)}</p>`).join("") +
+      `<p class="note">${esc(delta.note)}</p></article>`;
+  }
+
+  function showWelcome(entry) {
+    const banner = $("welcome");
+    if (!entry) { banner.classList.add("hidden"); banner.innerHTML = ""; return; }
+    const status = savedAnalysisStatus(entry);
+    const date = new Date(entry.savedAt).toLocaleDateString(undefined,
+      { year: "numeric", month: "short", day: "numeric" });
+    let message = `Welcome back — showing your review from ${date}, ` +
+      `based on ${fmt(entry.summary.games)} games. No need to redo it.`;
+    if (status.retestDue) {
+      message = `🎉 Re-test day is here — your review from ${date} ` +
+        `(based on ${fmt(entry.summary.games)} games) is ready to compare. ` +
+        `Refresh to see what moved.`;
+    } else if (status.stale) {
+      message += ` It's been ${status.ageDays} days, so a refresh would ` +
+        `bring in your latest games.`;
+    }
+    banner.innerHTML = `<p>${esc(message)}</p>
+      <div class="welcome-actions">
+        <button type="button" id="welcome-refresh">Refresh with latest games</button>
+        <button type="button" id="welcome-fresh" class="secondary">Start fresh</button>
+      </div>
+      <p class="note">Saved only in this browser — nothing was sent to
+      a server. Clearing browser data erases it.</p>`;
+    banner.classList.remove("hidden");
+    $("welcome-refresh").addEventListener("click", () => {
+      fillForm(entry.username, entry.months, entry.tz);
+      runAnalysis(entry.username, entry.months, entry.tz);
+    });
+    $("welcome-fresh").addEventListener("click", () => {
+      removeAnalysis(localStorage, entry.username, entry.months, entry.tz);
+      banner.classList.add("hidden");
+      $("dashboard").classList.add("hidden");
+      $("empty").classList.remove("hidden");
+      $("username").focus();
+    });
+  }
+
+  function fillForm(username, months, tz) {
+    $("username").value = username || "";
+    $("months").value = months == null ? "" : String(months);
+    const tzSelect = $("tz");
+    if ([...tzSelect.options].some((o) => o.value === tz)) tzSelect.value = tz;
+    else tzSelect.value = "__local";
+  }
+
+  async function runAnalysis(username, months, tz) {
     $("error").classList.add("hidden");
     if (!USERNAME_RE.test(username)) {
       $("error").textContent =
@@ -1110,6 +1426,7 @@ if (typeof document !== "undefined") {
       $("error").classList.remove("hidden");
       return;
     }
+    savePrefs(localStorage, { username, months, tz });
     const status = $("status");
     const bar = $("progress-bar");
     const label = $("progress-label");
@@ -1126,25 +1443,102 @@ if (typeof document !== "undefined") {
       });
       label.textContent = `Analyzing ${fmt(games.length)} games…`;
       bar.style.width = "100%";
-      // Let the progress paint before the (fast) synchronous analysis.
       await new Promise((resolve) => setTimeout(resolve, 30));
       const summary = analyzeGames(games, { tzName: tz });
       summary.player = username;
       summary.months = months;
       summary.skipped_count = skipped.length;
-      render(summary, games);
+      const repairs = openingRepairs(games);
+      const plan = accountabilityPlan(summary, repairs);
+      const coach = coachSummary(summary);
+      const saved = saveAnalysis(localStorage, {
+        username, months, tz, savedAt: new Date().toISOString(),
+        games: summary.games, summary, repairs,
+        coach: { focus: coach.focus?.title || null,
+                 target: plan.target, retestDate: plan.retestDate },
+        plan,
+      });
+      render(summary, games, { repairs, plan,
+        deltaHtml: deltaHtml(saved.entry) });
+      showWelcome(saved.ok ? saved.entry : null);
+      if (!saved.ok) {
+        $("welcome").innerHTML =
+          `<p>Your review is ready, but this browser could not save ` +
+          `it for next time (storage is full or private mode). ` +
+          `Everything else works as normal.</p>`;
+        $("welcome").classList.remove("hidden");
+      }
       $("dashboard").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) {
       $("error").innerHTML =
         `${esc(err.message || "Something went wrong.")} ` +
         `<button type="button" id="retry">Retry</button>`;
       $("error").classList.remove("hidden");
-      $("retry").addEventListener("click", analyze);
+      $("retry").addEventListener("click", () => runAnalysis(username, months, tz));
     } finally {
       status.classList.add("hidden");
       $("submit").disabled = false;
     }
   }
 
+  function analyze(event) {
+    event.preventDefault();
+    const username = $("username").value.trim();
+    const monthsRaw = $("months").value;
+    const months = monthsRaw === "" ? null : Number(monthsRaw);
+    const tz = $("tz").value === "__local"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone
+      : $("tz").value;
+    runAnalysis(username, months, tz);
+  }
+
+  function wireSavedDataControls() {
+    $("export-state")?.addEventListener("click", () => {
+      const blob = new Blob(
+        [JSON.stringify(exportSavedState(localStorage), null, 2)],
+        { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "blunder-atlas-saved-state.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    $("import-state-file")?.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        importSavedState(localStorage, JSON.parse(await file.text()));
+        restoreSaved();
+        $("saved-data-status").textContent =
+          "Saved state imported — welcome back.";
+      } catch (err) {
+        $("saved-data-status").textContent = err.message || "Import failed.";
+      }
+      event.target.value = "";
+    });
+    $("forget-data")?.addEventListener("click", () => {
+      forgetAllData(localStorage);
+      $("welcome").classList.add("hidden");
+      $("dashboard").classList.add("hidden");
+      $("empty").classList.remove("hidden");
+      $("saved-data-status").textContent =
+        "Forgotten. This browser no longer holds any Blunder Atlas data.";
+    });
+  }
+
+  function restoreSaved() {
+    const prefs = loadPrefs(localStorage);
+    if (prefs) fillForm(prefs.username, prefs.months, prefs.tz);
+    const entry = latestAnalysis(localStorage);
+    if (entry) {
+      fillForm(entry.username, entry.months, entry.tz);
+      render(entry.summary, [], { repairs: entry.repairs || [],
+        plan: entry.plan || null, deltaHtml: deltaHtml(entry) });
+      showWelcome(entry);
+    }
+  }
+
   $("analyze-form").addEventListener("submit", analyze);
+  wireSavedDataControls();
+  restoreSaved();
 }

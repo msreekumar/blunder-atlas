@@ -27,7 +27,15 @@ detailed table collapsed under "See the numbers behind this" for
 when you want the evidence. There is no server behind it: your browser fetches that player's public archives
 directly from the Chess.com Published-Data API (which sends CORS
 headers), analyzes them on the page with a JavaScript port of the Python
-metrics core, and stores nothing. The JS port is verified for exact
+metrics core. Returning visitors don't redo everything: the last
+review summary (not raw games), week checklist, and drill progress are
+kept in that browser's local storage only — no account, nothing sent to
+a server, with export/import and a "Forget my data on this device"
+button on the page. Refreshing banks the previous summary so the coach
+can show a gentle "since last time" trend. The page is mobile-friendly:
+single-column cards, 48px tap targets, a board that scales to the
+phone, and tables that scroll inside their card instead of breaking
+the layout. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
@@ -56,7 +64,7 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.7.0 (coach-first live page: week checklist, opening repairs, in-page starter drills; hosted demo is Layer 0)
+## Status: v0.7.1 (coach-first live page, mobile-friendly, returning visitors resume from browser-local storage; hosted demo is Layer 0)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)

@@ -136,12 +136,26 @@
 - No metric changes; JS parity intact. Personalized in-page
   engine/drills await browser Stockfish WASM
 
+## v0.7.1 — Mobile + returning visitor (shipped)
+- Live page audited for phones: single-column stacking, full-width
+  16px form fields (no iOS zoom), 48px+ tap targets, board scales to
+  viewport, collapsed tables scroll inside their card, safe-area
+  padding, no horizontal page scroll
+- Returning visitors resume instantly: last review summary (not raw
+  games), preferences, week checklist, and drill progress persist in
+  versioned localStorage keys (capped/pruned, quota- and
+  corruption-safe); welcome-back banner with Refresh / Start fresh,
+  staleness and re-test-due nudges, "since last time" delta on
+  refresh, export/import saved state, "Forget my data on this device"
+- Local-first privacy: no accounts, nothing sent to a server;
+  clearing browser data erases it
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks
 - Monthly re-test ritual (snapshot diff as the headline)
 
-## Future — browser engine (next after v0.7)
+## Future — browser engine
 - Stockfish WASM in the hosted demo so the public page gets engine +
   motif analysis and personalized drills from the player's own
   games without a server (chosen after motifs, Dec 2026)
