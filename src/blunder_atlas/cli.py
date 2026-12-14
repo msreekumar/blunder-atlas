@@ -384,13 +384,32 @@ def _refresh_plan(db, pid):
     return plan
 
 
+def _fun_stats(db, pid, games):
+    """Piece-personality stats, cached as a snapshot per game count
+    (exact board tracking over thousands of PGNs is not free)."""
+    snap = db.latest_snapshot(pid, ("funstats",))
+    if snap and snap.get("games_count") == len(games) \
+            and snap["payload"].get("cards"):
+        return snap["payload"]
+    try:
+        from .funstats import compute_fun_stats
+        stats = compute_fun_stats(games)
+    except RuntimeError:
+        return None  # python-chess not installed; space still renders
+    if stats.get("cards"):
+        db.add_snapshot(pid, "funstats", stats,
+                        label="piece personality")
+    return stats
+
+
 def _render_space(db, pid, username, out_path):
     from .space import render_space_html
     prof = db.profile(username)
     games = db.games(pid)
     html_text = render_space_html(
         prof, len(games), db.ratings_by_time_class(pid),
-        db.snapshots(pid), db.latest_plan(pid), db.drills(pid))
+        db.snapshots(pid), db.latest_plan(pid), db.drills(pid),
+        fun_stats=_fun_stats(db, pid, games))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html_text, encoding="utf-8")

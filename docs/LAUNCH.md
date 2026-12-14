@@ -1,105 +1,136 @@
-# Launch checklist — going public
+# Launch checklist — v0.8, LinkedIn traffic
 
-Blunder Atlas is built to be shared: the demo at
-<https://msreekumar.github.io/blunder-atlas/> is the link for LinkedIn,
-and this repo is the code behind it. Nothing here publishes anything by
-itself — each step is a deliberate click by Manu.
+Blunder Atlas is public and the demo is live:
+<https://msreekumar.github.io/blunder-atlas/> is the link for
+LinkedIn, and this repo is the code behind it. v0.8 is the MVP
+launch point: coach-first page, thinking principles, piece-
+personality fun stats, opening repairs, starter drills, returning-
+visitor storage. Fine-tuning continues after launch; browser
+Stockfish, accounts/sync, and demo Lichess/comparison are
+explicitly *not* launch blockers — they are the follow-up posts.
 
-## Before flipping anything
+Nothing here publishes anything by itself — each step is a
+deliberate click by Manu.
 
-- [ ] **Check the employer outside-work policy.** This is a personal
-      project on a personal theme (chess), built outside work with no
-      employer code, data, or metrics — but confirm the policy on
-      outside projects/open source before making it public under your
-      real name, the same check planned for any work-adjacent project.
-- [ ] Skim the repo as a stranger would: README, commit history, file
-      list. Raw games, API caches, and personal reports are gitignored
-      and were never pushed; the only personal numbers in the repo are
-      the aggregate findings in the README previews and this file.
-- [ ] Decide on the name/photo consistency: GitHub profile name, bio,
-      and avatar should match LinkedIn (same name, same photo) so the
-      link lands on a recognizable person.
+## Already done
 
-## Go public
+- [x] Repo public, GitHub Pages live from `main` / `/docs`
+- [x] Demo verified with the known numbers: 4,090 games, 51.6
+      points per 100 games, 15:00–19:00 about +9.3 vs expectation,
+      02:00–06:00 about −1.3
+- [x] CI green on push (pytest; Node suite run locally)
+- [x] Raw games, caches, and personal reports gitignored and never
+      pushed; only aggregate findings appear in docs
+- [x] Privacy shape: demo fetches public Chess.com data directly
+      to the visitor's browser, no server/account/analytics;
+      returning-visitor summary/checklist/drill progress stay in
+      that browser's local storage with export/import/forget
 
-- [ ] Repo → **Settings → General → Danger Zone → Change visibility →
-      Public**. (GitHub Pages on a free account requires a public repo.)
-- [ ] Repo → **Settings → Pages → Build and deployment**: Source =
-      "Deploy from a branch", Branch = `main`, Folder = `/docs`. Save.
-      First deploy usually takes a minute or two.
-- [ ] Open <https://msreekumar.github.io/blunder-atlas/> in a private /
-      incognito window (so you're seeing what a stranger sees). Enter
-      your own username, 12 months, and confirm the dashboard matches
-      the known numbers: 4,090 games, 51.6% score, daypart residuals
-      +9.3 pp (15:00–19:00) and −1.3 pp (02:00–06:00).
-- [ ] Check the repo's **Actions** tab: CI green on the latest commit.
-- [ ] Note the privacy shape of Pages: a published Pages site is public
-      to anyone with the URL. On paid plans a Pages site can stay
-      public even if the repo is later made private again — treat the
-      demo URL as permanently public once shared. The demo itself only
-      fetches public Chess.com data, directly to each visitor's
-      browser; it has no backend, no analytics, and stores nothing.
+## Before posting (the five-minute profile step)
 
-## Profile polish
+- [ ] **Employer outside-work policy** confirmed for a personal,
+      real-name open-source project (no employer code/data/metrics).
+- [ ] GitHub profile fields: name, bio, demo URL, location
+      (ready-to-paste text in the profile polish pack).
+- [ ] Repo About: one-line description, demo website, topics
+      (`chess`, `data-analysis`, `python`, `fastapi`, `statistics`,
+      `stockfish`, `lichess`, `spaced-repetition`).
+- [ ] Pin `blunder-atlas` only (Customize your pins); leave the
+      old fork unpinned.
+- [ ] Create the empty public repo named exactly `msreekumar`,
+      then push the profile README from the polish pack in one
+      approval.
+- [ ] Name/photo consistency between GitHub and LinkedIn.
 
-- [ ] Pin `blunder-atlas` on the GitHub profile (Customize your pins).
-- [ ] Add a profile README (a repo named exactly `msreekumar` with a
-      `README.md`): one line on who you are (Staff Data Scientist,
-      agentic AI / RAG / evaluation), the demo link, and this repo.
-- [ ] Add the demo URL to the repo's **About** section (website field)
-      and a one-line description + topics (`chess`, `data-analysis`,
-      `python`, `fastapi`, `statistics`).
-- [ ] Optional: screenshot the live demo and add the PNGs to the
-      README (the current previews are labeled SVG renders from real
-      aggregate data).
+## Phone test (real device, start to finish)
+
+- [ ] Open the demo on your phone in a private/incognito tab.
+- [ ] Run your username, 12 months: coach card, principles, your
+      week, piece personality, opening repairs, drills, our deal —
+      in that order, no horizontal scroll, tap targets comfortable.
+- [ ] Tick a week item, answer a drill, close the tab, reopen:
+      welcome-back restore, checklist and drill progress intact.
+- [ ] Copy the piece-personality share text and paste it somewhere
+      to confirm it reads well.
+- [ ] Screenshot the coach card + piece personality on the phone;
+      replace/extend the README SVG previews with real PNGs
+      (manual upload — the connector cannot push binaries).
 
 ## LinkedIn
 
-- [ ] Add the demo to the profile **Featured** section with a title like
-      "Blunder Atlas — analyze your Chess.com games in your browser".
-- [ ] Post the launch draft below (edit freely — it's a starting point,
-      not a script). Attach a screenshot of your own dashboard if you
-      have one; posts with an image travel further.
+- [ ] Add the demo to **Featured**: title "Blunder Atlas — your
+      personal chess coach, trained on your own games", link the
+      demo, description from the polish pack.
+- [ ] Post the draft below (edit freely), attach the phone
+      screenshot, pin the post.
+- [ ] First comment: link the repo and invite people to share
+      their piece personality / allow-vs-miss leak.
 
-### Draft launch post
+### Draft launch post (v0.8, verified numbers only)
 
-> I analyzed 4,090 of my own chess games from the last 12 months, and
-> the most honest finding wasn't about openings.
+> I built a personal chess coach trained on my own games — because
+> generic puzzles weren't fixing the mistakes I actually make.
 >
-> Between 3–7pm I score 9.3 percentage points *above* what my rating
-> predicts. Between 2–6am — where 1,239 of those games happened — I
-> score 1.3 points *below* it. Same player, same openings, same
-> opponent strength (the analysis controls for Elo expectation and
-> time-class mix). The variable is the clock on the wall.
+> It started with 4,090 of my games from the last 12 months.
+> Between 3–7pm I score 9.3 points per 100 games *above* what my
+> rating predicts. Between 2–6am — where 1,239 of those games
+> happened — 1.3 points *below* it. Opponent strength and format
+> mix controlled for. The variable is the clock on the wall.
 >
-> Two more findings I didn't expect:
-> • Tilt is a myth in my data. After a loss I score 51.4%, after a win
->   51.0%. The cost isn't chasing losses — it's *when* the sessions
->   happen.
-> • My Slav Defense (41.2%, n=57) and Caro-Kann Classical (43.8%, n=88)
->   are leaking, while the London System (55.3%, n=228) and Caro-Kann
->   Exchange (56.2%, n=224) carry me. And 63% of my losses end in
->   checkmate, because I almost never resign.
+> Then Stockfish over my 300 most recent rapid games: the
+> middlegame is where I bleed (6.8 blunders per 100 moves vs 1.2
+> in the opening), and I fight back better than I close out —
+> about 65 points per 100 clearly-winning games, 35 rescued from
+> clearly-losing ones.
 >
-> So I built Blunder Atlas: enter a Chess.com username and it shows
-> your score patterns by time of day, opening, color, session and tilt
-> — every number with its sample size and a 95% confidence interval,
-> small samples flagged instead of headlined, correlations labeled as
-> correlations. It runs entirely in your browser; your games are
-> fetched directly from Chess.com and nothing is stored.
+> The motif classifier named it precisely: I *allow* tactics far
+> more than I miss them — hanging pieces 131 times, forks 101, in
+> 12,576 moves. So my training target isn't calculation. It's one
+> thinking habit, in the spirit of GM Smirnov's system: *what
+> does my opponent want to do next — and what is en prise after
+> my move?*
 >
-> Try it with your own username: https://msreekumar.github.io/blunder-atlas/
+> And because a coach should also make you smile, it knows my
+> piece personality: my rook is my favorite piece (26,988 moves),
+> my knight is the one I give away most (6,734 captures), my
+> queen delivers checkmate most (417 times) and joins the party
+> around move 13, and 294 of my pawns made it all the way.
+>
+> Blunder Atlas is now a gym: enter a Chess.com username and meet
+> your coach — strengths first, one focus, thinking principles
+> chosen from your numbers, a week of concrete actions, opening
+> repairs from your own losses, drills, and a re-test date.
+> Locally it goes further: Lichess import, Stockfish diagnosis,
+> drills from your own positions with spaced repetition, dated
+> snapshots, a coaching plan citing its numbers, friend
+> comparison, and full export of your own database. My first
+> plan: stop allowing hanging pieces (1.04 per 100 moves → target
+> 0.78), 40 drills a week, re-test January 11.
+>
+> Try it with your username — it runs in your browser, no account:
+> https://msreekumar.github.io/blunder-atlas/
 > Code: https://github.com/msreekumar/blunder-atlas
 >
-> Next layer is engine analysis — blunders by phase and clock, then a
-> classifier for the specific tactics I keep missing. Curious what
-> patterns other people find in their own games.
+> Curious what other people find — especially your piece
+> personality, and whether your leak is allowing tactics or
+> missing them. Mine was not the one I expected.
 >
 > #chess #datascience #python #opensource
 
-Honest caveats already baked into the draft: the time-of-day effect is
-controlled for opponent strength and format mix, not proven causal;
-opening samples are modest (n in the dozens-to-hundreds); tilt is
-measured within sessions inferred from game end times. Keep those
-qualifiers if you edit — they're the difference between a data post and
-a vibes post.
+Keep the qualifiers if editing: time-of-day is controlled for
+opponent strength/format, not proven causal; engine/motif numbers
+are a 300-game rapid subset and motif labels are heuristics
+(43.2% of 1,015 mistake+ candidates classified); the 2–6am score
+drop is *not* explained by blunder rate in that subset. Hosted
+demo is Layer-0 + principles + fun stats + starter drills;
+engine/personalized drills/personal space run locally — don't
+imply the live page does engine analysis. Thinking principles are
+paraphrased, inspired by GM Igor Smirnov's approach — not course
+material.
+
+## After launch (fine-tune in public)
+
+- Browser Stockfish WASM: engine + personalized drills in the page
+- Lichess + comparison on the demo
+- Board viewer, opening-repair packs, session streaks
+- January 11 re-test post: same measures, fresh games

@@ -19,12 +19,15 @@ in a glossary at the bottom of each report, not as labels you must decode.
 (Settings → Pages → deploy from `main`, `/docs` folder).
 
 Enter any Chess.com username and meet your coach. The page is
-coach-first, not table-first: strengths first, one focus, a "Your
-week" checklist you can tick off, opening-repair cards built from
-your own losses (with sample games), playable starter defensive
-drills in the page, and a four-week re-test deal — with every
-detailed table collapsed under "See the numbers behind this" for
-when you want the evidence. There is no server behind it: your browser fetches that player's public archives
+coach-first, not table-first: strengths first, one focus, thinking
+principles chosen from your patterns, a "Your week" checklist you
+can tick off, your piece-personality fun stats (favorite piece, most
+given away, rescue piece, queen adventures, king walks — with a
+copy-to-share summary), opening-repair cards built from your own
+losses (with sample games), playable starter defensive drills in
+the page, and a four-week re-test deal — with every detailed table
+collapsed under "See the numbers behind this" for when you want
+the evidence. There is no server behind it: your browser fetches that player's public archives
 directly from the Chess.com Published-Data API (which sends CORS
 headers), analyzes them on the page with a JavaScript port of the Python
 metrics core. Returning visitors don't redo everything: the last
@@ -64,21 +67,33 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.7.2 (coach-first live page, mobile-friendly, returning visitors resume from browser-local storage; hosted demo is Layer 0)
+## Status: v0.8.0 (launch pack: thinking principles + piece-personality fun stats on the live page; hosted demo is Layer 0, engine/drills/space local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
-- **Thinking principles (v0.7.2, local, awaiting push)**: paraphrased
-  thinking habits inspired by GM Igor Smirnov's thinking-system
-  approach, chosen from your diagnosis — 1 primary + up to 2
-  supporting, each citing the number that triggered it (allowed
-  hanging pieces -> "what does my opponent want?"; conversion leak
-  -> simplify and restrict counterplay; middlegame leak -> improve
-  your worst piece). In the coach summary, plan checklist, space,
-  and drill explanations. Hosted-demo mirror is a follow-up.
+- **Thinking principles (v0.7.2 local, v0.8 on the demo)**:
+  paraphrased thinking habits inspired by GM Igor Smirnov's
+  thinking-system approach, chosen from your diagnosis — 1 primary
+  + up to 2 supporting, each citing the number that triggered it.
+  Locally the choice uses engine/motif diagnosis (allowed hanging
+  pieces -> "what does my opponent want?"; conversion leak ->
+  simplify and restrict counterplay; middlegame leak -> improve
+  your worst piece). On the hosted demo, which has no engine data,
+  selection adapts honestly to Layer-0 signals (mate losses -> king
+  safety, weak window -> opponent-threat check, leaking opening ->
+  improve your worst piece) and says so. Rule-based templates, no
+  LLM, no course material reproduced.
+- **Piece-personality fun stats (v0.8)**: the joyful layer, computed
+  from your PGNs with exact board tracking in Python and a tested
+  SAN/board tracker in the browser (verified identical on a real
+  4,090-game dataset): favorite piece, most given away, rescue
+  piece, most protected, queen adventures, king walks, pawn heroes,
+  first blood — kind, funny, number-cited cards with a
+  copy-to-share summary. In the demo, the personal space, and
+  `funstats.py`.
 - **Personal space (v0.6, local)**: your gym after the warfare on
   Chess.com/Lichess. One command imports your games into a local
   SQLite profile database, banks a dated snapshot, generates a
@@ -374,6 +389,8 @@ src/blunder_atlas/
   lichess.py   Lichess public-API ingest (NDJSON, cached, 429 backoff)
   profile.py   SQLite profile database, snapshots, progress, export
   plan.py      rule-based coaching-plan generator (number-cited)
+  principles.py thinking habits mapped to diagnosis (Smirnov-inspired)
+  funstats.py  piece-personality fun stats from PGN board tracking
   coach.py     coach-voice presentation: plain labels, glossary,
                strengths-first summary (words only, never numbers)
   space.py     personal-space dashboard HTML
@@ -426,8 +443,16 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
 the server-free public demo in v0.1.2, the engine layer in v0.2,
-the motif classifier in v0.3, drills in v0.5, and the personal space
-in v0.6. The hosted demo is Layer-0 only.)
+the motif classifier in v0.3, drills in v0.5, the personal space
+in v0.6, and thinking principles + piece-personality fun stats on
+the demo in v0.8. The hosted demo is Layer-0 only.)
+
+## Attribution
+
+Thinking principles are paraphrased in our own words, inspired by
+GM Igor Smirnov's thinking-system approach (habits and questions
+over memorization). No course material is reproduced. Stockfish is
+GPLv3 and invoked as a separate binary, never vendored.
 
 ## License
 

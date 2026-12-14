@@ -156,6 +156,7 @@ export function normalizeGame(raw, username) {
       eco: headers.ECO ?? null,
       termination,
       move_count: moves,
+      pgn: pgnText || null,
       player_accuracy: accuracies[color] ?? null,
       opponent_accuracy: accuracies[color === "white" ? "black" : "white"] ?? null,
     },
@@ -526,7 +527,7 @@ export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
     .slice(0, limit);
 }
 
-export function weeklyActions(summary, repairs = []) {
+export function weeklyActions(summary, repairs = [], principles = null) {
   const s = summary.sections || {};
   const overall = (s.overall || [])[0] || {};
   const actions = [];
@@ -563,6 +564,12 @@ export function weeklyActions(summary, repairs = []) {
     actions.push({ id: "steadiness",
       text: "Keep your reset routine after losses — it is working. Note what you do between games and protect it.",
       why: `After a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games, based on ${afterLoss.n.toLocaleString("en-US")} games.` });
+  }
+  const principle = principles?.primary || selectPrinciples(summary).primary;
+  if (principle) {
+    actions.push({ id: "principle",
+      text: `Train your principle — ${principle.name}: ask “${principle.question}” before every move in training games.`,
+      why: principle.why });
   }
   actions.push({ id: "pre-move-check",
     text: "In every training game this week, say the check out loud before moving: en prise? forks? king safe?",
@@ -650,6 +657,518 @@ export function boardSquares(fen) {
   return { rows, turn: turn || "w" };
 }
 
+
+
+/* ------------------------------------------------------------------ */
+/* Thinking principles on the demo (v0.8). Same paraphrased habits   */
+/* and attribution as Python principles.py, but the demo has no      */
+/* engine/motif data, so selection adapts honestly to Layer-0        */
+/* signals only: mate losses, steadiness after losses, weak/strong   */
+/* windows, leaking openings, colour gap. The basis is stated; the   */
+/* local app selects from the deeper engine/motif diagnosis.         */
+/* ------------------------------------------------------------------ */
+export const PRINCIPLES_ATTRIBUTION =
+  "Thinking habits inspired by GM Igor Smirnov's thinking-system " +
+  "approach, paraphrased in our own words and chosen from your " +
+  "numbers — not course material. On this page the choice uses " +
+  "your game patterns only; the local app also uses engine and " +
+  "tactic-motif diagnosis.";
+export const PRINCIPLES = [
+  { id: "opponent_threat_check", name: "Ask what your opponent wants",
+    question: "What does my opponent want to do next — and what is en prise after my move?",
+    explanation: "Before settling on a move, look at the position from the other side: their checks, captures, forks and pins after your move. Most allowed tactics are visible one breath before they happen." },
+  { id: "candidate_moves", name: "Name your candidate moves",
+    question: "What are my 2–3 candidate moves — and what is the opponent's best reply to each?",
+    explanation: "Don't play the first move that looks fine. Name a short list, then test each against the reply you'd least like to see. The habit finds shots you were missing and filters moves that walk into one." },
+  { id: "improve_worst_piece", name: "Improve your worst piece",
+    question: "Which of my pieces is doing the least — and where would it be happy?",
+    explanation: "When there is no tactic, the middlegame question is simple: find the piece with no job and give it one. Quiet improvement beats forcing moves that aren't there." },
+  { id: "prophylaxis", name: "Stop their plan before it starts",
+    question: "What is my opponent planning — and can I make it harder before improving my own position?",
+    explanation: "Prophylaxis is one move spent on their idea so your next three moves are free. Especially in the middlegame, preventing counterplay is often stronger than creating your own." },
+  { id: "simplify_when_ahead", name: "When ahead, simplify and squeeze",
+    question: "I'm better — which trade kills their counterplay and makes the win boring?",
+    explanation: "A winning position doesn't need brilliance; it needs fewer chances for the opponent. Trade pieces (not pawns), restrict their active pieces, then push. Boring is good." },
+  { id: "fight_back", name: "When worse, stay resourceful",
+    question: "I'm worse — what is my most annoying, hardest-to-refute try?",
+    explanation: "Losing positions are saved by making the opponent solve problems: active pieces, tricky threats, no free simplifications for them. Keep asking questions until the end." },
+  { id: "king_safety_first", name: "King safety before adventure",
+    question: "Is my king safe — castled, with luft and a covered back rank — before I attack or grab?",
+    explanation: "An exposed king turns every tactic into a mate threat. Castle early, mind the back rank, and don't open lines toward your own king for a pawn." },
+  { id: "forward_pressure", name: "Forward pressure, only when signals cluster",
+    question: "Do several signals point the same way — lead in development, their king exposed, a target to hit — before I push forward?",
+    explanation: "Moving forward and creating a threat is powerful when the position backs it up, and just loosening when it doesn't. Attack when the signals cluster; improve pieces when they don't." },
+];
+const PRINCIPLE_BY_ID = Object.fromEntries(PRINCIPLES.map((p) => [p.id, p]));
+
+export function selectPrinciples(summary) {
+  const s = summary?.sections || {};
+  const overall = (s.overall || [])[0] || null;
+  const candidates = []; // [priority, id, why]
+  const fmtN = (n) => Number(n).toLocaleString("en-US");
+  // Mate losses: the clearest Layer-0 king-safety signal.
+  const mateRow = (s.by_termination || []).find((r) => r.label === "checkmated");
+  if (overall && mateRow && overall.losses >= 30) {
+    const share = (100 * mateRow.losses) / overall.losses;
+    if (share >= 35) {
+      candidates.push([10, "king_safety_first",
+        `${share.toFixed(0)}% of your losses end in checkmate (${fmtN(mateRow.losses)} of ${fmtN(overall.losses)} losses, based on ${fmtN(overall.n)} games) — king safety and back-rank checks are the habit to build first.`]);
+    }
+  }
+  // Steadiness after a loss.
+  const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
+  if (overall && afterLoss && afterLoss.n >= 100 &&
+      afterLoss.score_pct <= overall.score_pct - 5) {
+    candidates.push([20, "candidate_moves",
+      `After a loss you score ${afterLoss.score_pct.toFixed(1)} points per 100 games vs ${overall.score_pct.toFixed(1)} overall, based on ${fmtN(afterLoss.n)} games — naming candidates and their best replies slows the spiral down.`]);
+  }
+  // Weak window vs strong window.
+  const dayparts = (s.by_daypart_vs_expected || [])
+    .filter((r) => r.n >= 100 && r.residual_pp != null);
+  if (dayparts.length) {
+    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
+    const best = dayparts.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a));
+    if (worst.residual_pp <= -1 && worst.label !== best.label) {
+      candidates.push([30, "opponent_threat_check",
+        `In your ${worst.label} window you score about ${Math.abs(worst.residual_pp).toFixed(0)} fewer points per 100 games than ratings predicted, based on ${fmtN(worst.n)} games — tired chess lets tactics in, so the opponent-threat check matters most there.`]);
+    }
+    if (best.residual_pp >= 3) {
+      candidates.push([60, "forward_pressure",
+        `Your ${best.label} chess runs about ${Math.abs(best.residual_pp).toFixed(0)} extra points per 100 games above expectation, based on ${fmtN(best.n)} games — when you're fresh, your signals cluster; trust forward play then.`]);
+    }
+  }
+  // Leaking opening -> worst piece / plan.
+  const leaking = (s.by_opening || []).filter((r) => r.n >= 30 && r.score_pct < 45)
+    .sort((a, b) => a.score_pct - b.score_pct)[0];
+  if (leaking) {
+    candidates.push([40, "improve_worst_piece",
+      `${leaking.label} scores ${leaking.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(leaking.n)} games — usually one piece is left without a job in that structure.`]);
+  }
+  // Colour gap -> prophylaxis with the weaker colour.
+  const colors = Object.fromEntries((s.by_color || []).map((r) => [r.label, r]));
+  if (colors.white && colors.black && colors.white.n >= 100 && colors.black.n >= 100) {
+    const gap = Math.abs(colors.white.score_pct - colors.black.score_pct);
+    if (gap >= 6) {
+      const weaker = colors.white.score_pct < colors.black.score_pct ? "White" : "Black";
+      const row = weaker === "White" ? colors.white : colors.black;
+      candidates.push([50, "prophylaxis",
+        `As ${weaker} you score ${row.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(row.n)} games — a ${gap.toFixed(0)}-point gap to your other colour. With ${weaker}, stop their plan first, then improve.`]);
+    }
+  }
+  // Fighting back as a strength (steadiness), supporting slot.
+  if (overall && afterLoss && afterLoss.n >= 100 &&
+      afterLoss.score_pct >= overall.score_pct - 1) {
+    candidates.push([70, "fight_back",
+      `A strength to keep: after a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(afterLoss.n)} games. You stay resourceful — opponents have to finish you off.`]);
+  }
+  candidates.sort((a, b) => a[0] - b[0]);
+  const picked = [];
+  const seen = new Set();
+  for (const [, id, why] of candidates) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const base = PRINCIPLE_BY_ID[id];
+    picked.push({ ...base, role: picked.length ? "supporting" : "primary", why });
+    if (picked.length === 3) break;
+  }
+  return {
+    primary: picked[0] || null,
+    supporting: picked.slice(1),
+    attribution: PRINCIPLES_ATTRIBUTION,
+    basis: "Layer-0 game patterns (no engine data on this page)",
+    note: picked.length ? null :
+      "Not enough pattern data yet to choose a principle honestly — play more games and this picks itself from your numbers.",
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Fun piece-personality stats (v0.8), computed from fetched PGNs.   */
+/* A lightweight exact board tracker: SAN is resolved against        */
+/* pseudo-legal moves filtered by king safety, so castling, en       */
+/* passant, promotions and disambiguation are handled. Games that    */
+/* do not resolve are skipped and counted, never guessed. Mirrors    */
+/* src/blunder_atlas/funstats.py definitions; parity-tested.         */
+/* ------------------------------------------------------------------ */
+const FUN_PIECE_NAMES = { p: "pawn", n: "knight", b: "bishop",
+                          r: "rook", q: "queen", k: "king" };
+const FUN_GLYPHS = { pawn: "♟", knight: "♞", bishop: "♝",
+                     rook: "♜", queen: "♛", king: "♚" };
+
+export function extractSanMoves(pgn) {
+  let text = String(pgn || "");
+  // Drop headers, comments, variations, NAGs, results, move numbers.
+  text = text.replace(/^\[.*\]$/gm, " ");
+  text = text.replace(/\{[^}]*\}/g, " ").replace(/;.*$/gm, " ");
+  let depth = 0, cleaned = "";
+  for (const ch of text) {
+    if (ch === "(") depth += 1;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0) cleaned += ch;
+  }
+  return cleaned.split(/\s+/)
+    .map((tok) => tok.replace(/^\d+\.(\.\.)?/, "").replace(/\$\d+$/, ""))
+    .filter((tok) => tok && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) &&
+                     !/^\d+\.(\.\.)?$/.test(tok));
+}
+
+function initialFunBoard() {
+  const back = ["r", "n", "b", "q", "k", "b", "n", "r"];
+  const board = Array(64).fill(null);
+  let id = 0;
+  for (let f = 0; f < 8; f++) {
+    board[f] = { type: back[f], color: "w", id: id++, born: back[f] };
+    board[8 + f] = { type: "p", color: "w", id: id++, born: "p" };
+    board[48 + f] = { type: "p", color: "b", id: id++, born: "p" };
+    board[56 + f] = { type: back[f], color: "b", id: id++, born: back[f] };
+  }
+  return board;
+}
+const funFile = (sq) => sq % 8;
+const funRank = (sq) => Math.floor(sq / 8);
+const funSq = (file, rank) => rank * 8 + file;
+const funOn = (file, rank) => file >= 0 && file < 8 && rank >= 0 && rank < 8;
+
+function funAttacksSquare(board, from, target) {
+  const piece = board[from];
+  if (!piece || from === target) return false;
+  const df = funFile(target) - funFile(from);
+  const dr = funRank(target) - funRank(from);
+  const adf = Math.abs(df), adr = Math.abs(dr);
+  if (piece.type === "p") {
+    const dir = piece.color === "w" ? 1 : -1;
+    return dr === dir && adf === 1;
+  }
+  if (piece.type === "n") return (adf === 1 && adr === 2) || (adf === 2 && adr === 1);
+  if (piece.type === "k") return adf <= 1 && adr <= 1;
+  const straight = df === 0 || dr === 0;
+  const diagonal = adf === adr;
+  if (piece.type === "b" && !diagonal) return false;
+  if (piece.type === "r" && !straight) return false;
+  if (piece.type === "q" && !straight && !diagonal) return false;
+  const stepF = Math.sign(df), stepR = Math.sign(dr);
+  let f = funFile(from) + stepF, r = funRank(from) + stepR;
+  while (funSq(f, r) !== target) {
+    if (board[funSq(f, r)]) return false;
+    f += stepF; r += stepR;
+  }
+  return true;
+}
+function funIsAttacked(board, square, byColor) {
+  for (let from = 0; from < 64; from++) {
+    const piece = board[from];
+    if (piece && piece.color === byColor &&
+        funAttacksSquare(board, from, square)) return true;
+  }
+  return false;
+}
+function funApply(board, move) {
+  const next = board.slice();
+  const piece = next[move.from];
+  next[move.from] = null;
+  if (move.enPassant) {
+    next[funSq(funFile(move.to), funRank(move.from))] = null;
+  }
+  next[move.to] = move.promotion
+    ? { ...piece, type: move.promotion } : piece;
+  if (move.castle) {
+    const rank = piece.color === "w" ? 0 : 7;
+    const rookFrom = funSq(move.castle === "K" ? 7 : 0, rank);
+    const rookTo = funSq(move.castle === "K" ? 5 : 3, rank);
+    next[rookTo] = next[rookFrom];
+    next[rookFrom] = null;
+  }
+  return next;
+}
+function funCanMove(board, from, to, epSquare) {
+  const piece = board[from];
+  const target = board[to];
+  if (target && target.color === piece.color) return null;
+  const df = funFile(to) - funFile(from);
+  const dr = funRank(to) - funRank(from);
+  const adf = Math.abs(df), adr = Math.abs(dr);
+  let capture = Boolean(target);
+  if (piece.type === "p") {
+    const dir = piece.color === "w" ? 1 : -1;
+    const startRank = piece.color === "w" ? 1 : 6;
+    if (df === 0 && dr === dir && !target) return { capture: false };
+    if (df === 0 && dr === 2 * dir && funRank(from) === startRank &&
+        !target && !board[funSq(funFile(from), funRank(from) + dir)]) {
+      return { capture: false, double: true };
+    }
+    if (adf === 1 && dr === dir && (target || to === epSquare)) {
+      return { capture: true, enPassant: !target };
+    }
+    return null;
+  }
+  if (piece.type === "n") {
+    return (adf === 1 && adr === 2) || (adf === 2 && adr === 1)
+      ? { capture } : null;
+  }
+  if (piece.type === "k") return adf <= 1 && adr <= 1 ? { capture } : null;
+  return funAttacksSquare(board, from, to) ? { capture } : null;
+}
+function funResolveSan(board, san, turn, epSquare) {
+  const clean = String(san).replace(/[+#?!]+$/g, "");
+  if (clean === "O-O" || clean === "O-O-O" || clean === "0-0" || clean === "0-0-0") {
+    const kingside = clean === "O-O" || clean === "0-0";
+    const rank = turn === "w" ? 0 : 7;
+    const from = funSq(4, rank), to = funSq(kingside ? 6 : 2, rank);
+    const king = board[from];
+    const rook = board[funSq(kingside ? 7 : 0, rank)];
+    if (!king || king.type !== "k" || king.color !== turn ||
+        !rook || rook.type !== "r" || rook.color !== turn) return null;
+    const between = kingside ? [5, 6] : [1, 2, 3];
+    if (between.some((f) => board[funSq(f, rank)])) return null;
+    const enemy = turn === "w" ? "b" : "w";
+    const kingPath = kingside ? [4, 5, 6] : [4, 3, 2];
+    if (kingPath.some((f) => funIsAttacked(board, funSq(f, rank), enemy))) {
+      return null;
+    }
+    return { from, to, castle: kingside ? "K" : "Q", capture: false };
+  }
+  const m = /^([KQRBN])?([a-h])?([1-8])?(x)?([a-h])([1-8])(?:=([QRBN]))?$/
+    .exec(clean);
+  if (!m) return null;
+  const [, letter, disFile, disRank, captureMark, destFile, destRank, promo] = m;
+  const type = letter ? letter.toLowerCase() : "p";
+  const to = funSq(destFile.charCodeAt(0) - 97, Number(destRank) - 1);
+  const candidates = [];
+  for (let from = 0; from < 64; from++) {
+    const piece = board[from];
+    if (!piece || piece.color !== turn || piece.type !== type) continue;
+    if (disFile && funFile(from) !== disFile.charCodeAt(0) - 97) continue;
+    if (disRank && funRank(from) !== Number(disRank) - 1) continue;
+    const can = funCanMove(board, from, to, epSquare);
+    if (!can) continue;
+    if (Boolean(captureMark) !== can.capture) continue;
+    const lastRank = turn === "w" ? 7 : 0;
+    if (type === "p" && funRank(to) === lastRank) {
+      if (!promo) continue;
+    } else if (promo) continue;
+    const move = { from, to, capture: can.capture,
+                   enPassant: Boolean(can.enPassant),
+                   double: Boolean(can.double),
+                   promotion: promo ? promo.toLowerCase() : null };
+    const next = funApply(board, move);
+    const kingSq = next.findIndex((p) => p && p.type === "k" && p.color === turn);
+    if (kingSq < 0 || funIsAttacked(next, kingSq, turn === "w" ? "b" : "w")) {
+      continue;
+    }
+    candidates.push(move);
+  }
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+export function computeFunStats(games) {
+  const moved = {}, capturesBy = {}, givenAway = {}, matesBy = {},
+        protectedCounts = {}, promotionsTo = {};
+  const bump = (obj, key) => { obj[key] = (obj[key] || 0) + 1; };
+  let parsed = 0, skipped = 0, promotionGames = 0;
+  const queenFirst = [], kingMovesInWins = [], firstCaptures = [];
+  let queenOutBy10 = 0, queenSurvived = 0, kingMaxDistance = 0;
+  let playerFirstCapture = 0;
+  for (const game of games || []) {
+    if (!game.pgn) { skipped += 1; continue; }
+    const sans = extractSanMoves(game.pgn);
+    if (!sans.length) { skipped += 1; continue; }
+    let board = initialFunBoard();
+    const player = game.color === "white" ? "w" : "b";
+    const queenHome = player === "w" ? funSq(3, 0) : funSq(3, 7);
+    const kingHome = player === "w" ? funSq(4, 0) : funSq(4, 7);
+    const queenId = board[queenHome]?.id;
+    let epSquare = null, legal = true, queenFirstMove = null;
+    let kingMoves = 0, gamePromotions = 0, firstCapture = null;
+    // Per-game tallies merge only if the whole game resolves, so a
+    // skipped game never half-counts (mirrors the Python skip rule
+    // for the aggregates it reports; Python counts parsed games the
+    // same way).
+    const local = { moved: {}, capturesBy: {}, givenAway: {},
+                    matesBy: {}, protectedCounts: {}, promotionsTo: {} };
+    const lbump = (obj, key) => { obj[key] = (obj[key] || 0) + 1; };
+    for (let ply = 0; ply < sans.length; ply++) {
+      const turn = ply % 2 === 0 ? "w" : "b";
+      const move = funResolveSan(board, sans[ply], turn, epSquare);
+      if (!move) { legal = false; break; }
+      const piece = board[move.from];
+      const pieceName = FUN_PIECE_NAMES[piece.type];
+      let captured = board[move.to];
+      if (move.enPassant) {
+        captured = board[funSq(funFile(move.to), funRank(move.from))];
+      }
+      const fullmove = Math.floor(ply / 2) + 1;
+      if (turn === player) {
+        for (let sq = 0; sq < 64; sq++) {
+          const own = board[sq];
+          if (!own || own.color !== player ||
+              own.type === "k" || own.type === "p") continue;
+          if (funIsAttacked(board, sq, player === "w" ? "b" : "w") &&
+              funIsAttacked(board, sq, player)) {
+            lbump(local.protectedCounts, FUN_PIECE_NAMES[own.type]);
+          }
+        }
+      }
+      if (captured && !firstCapture) {
+        firstCapture = { move: fullmove, byPlayer: turn === player };
+      }
+      if (turn === player) {
+        lbump(local.moved, pieceName);
+        if (captured) lbump(local.capturesBy, pieceName);
+        if (piece.type === "q" && piece.id === queenId &&
+            queenFirstMove === null) queenFirstMove = fullmove;
+        if (piece.type === "k") kingMoves += 1;
+        if (move.promotion) {
+          gamePromotions += 1;
+          lbump(local.promotionsTo, FUN_PIECE_NAMES[move.promotion]);
+        }
+      } else if (captured && captured.color === player) {
+        lbump(local.givenAway, FUN_PIECE_NAMES[captured.type]);
+      }
+      board = funApply(board, move);
+      epSquare = move.double
+        ? funSq(funFile(move.from), (funRank(move.from) + funRank(move.to)) / 2)
+        : null;
+      if (turn === player) {
+        if (/[#]$/.test(sans[ply])) lbump(local.matesBy, pieceName);
+        const kingSq = board.findIndex(
+          (p) => p && p.type === "k" && p.color === player);
+        if (kingSq >= 0) {
+          kingMaxDistance = Math.max(kingMaxDistance,
+            Math.abs(funFile(kingSq) - funFile(kingHome)),
+            Math.abs(funRank(kingSq) - funRank(kingHome)));
+        }
+      }
+    }
+    if (!legal) { skipped += 1; continue; }
+    parsed += 1;
+    for (const [target, source] of [
+      [moved, local.moved], [capturesBy, local.capturesBy],
+      [givenAway, local.givenAway], [matesBy, local.matesBy],
+      [protectedCounts, local.protectedCounts],
+      [promotionsTo, local.promotionsTo]]) {
+      for (const [k, v] of Object.entries(source)) {
+        target[k] = (target[k] || 0) + v;
+      }
+    }
+    if (queenFirstMove !== null) {
+      queenFirst.push(queenFirstMove);
+      if (queenFirstMove <= 10) queenOutBy10 += 1;
+    }
+    if (board.some((p) => p && p.id === queenId)) queenSurvived += 1;
+    if (game.result === "W") kingMovesInWins.push(kingMoves);
+    if (gamePromotions) promotionGames += 1;
+    if (firstCapture) {
+      firstCaptures.push(firstCapture.move);
+      if (firstCapture.byPlayer) playerFirstCapture += 1;
+    }
+  }
+  const top = (obj, exclude = []) => {
+    const items = Object.entries(obj)
+      .filter(([k, v]) => v > 0 && !exclude.includes(k));
+    if (!items.length) return null;
+    const [piece, count] = items.sort((a, b) =>
+      b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0];
+    return { piece, count };
+  };
+  const avg = (xs) => xs.length
+    ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
+  const pctOf = (n, d) => d ? round1((100 * n) / d) : null;
+  const stats = {
+    games: parsed,
+    games_parsed: parsed,
+    games_skipped: skipped,
+    moved, captures_by: capturesBy, given_away: givenAway,
+    mates_by: matesBy, protected: protectedCounts,
+    promotions_to: promotionsTo,
+    promotions: Object.values(promotionsTo).reduce((a, b) => a + b, 0),
+    promotion_games: promotionGames,
+    favorite_piece: top(moved, ["pawn"]),
+    most_given_away: top(givenAway, ["pawn", "king"]),
+    rescue_piece: top(matesBy) || top(capturesBy),
+    rescue_basis: Object.keys(matesBy).length ? "checkmates" : "captures",
+    most_protected: top(protectedCounts, ["king", "pawn"]),
+    queen: {
+      avg_first_move: avg(queenFirst),
+      moved_games: queenFirst.length,
+      out_by_move_10_pct: pctOf(queenOutBy10, parsed),
+      survival_pct: pctOf(queenSurvived, parsed),
+      games: parsed,
+    },
+    king: {
+      max_distance_from_home: kingMaxDistance,
+      avg_moves_in_wins: avg(kingMovesInWins),
+      wins: kingMovesInWins.length,
+    },
+    first_capture: {
+      avg_move: avg(firstCaptures),
+      player_first_pct: pctOf(playerFirstCapture, firstCaptures.length),
+      games: firstCaptures.length,
+    },
+  };
+  stats.cards = funCards(stats);
+  stats.share_text = funShareText(stats);
+  return stats;
+}
+
+export function funCards(stats) {
+  const n = stats.games_parsed;
+  if (!n) return [];
+  const cards = [];
+  const fmtN = (x) => Number(x).toLocaleString("en-US");
+  const add = (id, title, headline, detail) =>
+    cards.push({ id, title, headline, detail, based_on_games: n });
+  const fav = stats.favorite_piece;
+  if (fav) add("favorite", "Your workhorse",
+    `Your ${fav.piece} is your favorite piece`,
+    `You moved it ${fmtN(fav.count)} times across ${fmtN(n)} games (pawns excluded — they'd win every time).`);
+  const given = stats.most_given_away;
+  if (given) add("given-away", "Most given away",
+    `Your ${given.piece} is the piece you give away most`,
+    `Opponents captured it ${fmtN(given.count)} times in ${fmtN(n)} games. No shame — now you know which piece to run the en-prise check for. (Pawns: ${fmtN(stats.given_away.pawn || 0)}, they don't count, they're pawns.)`);
+  const rescue = stats.rescue_piece;
+  if (rescue) add("rescue", "Rescue piece",
+    `Your ${rescue.piece} comes to the rescue`,
+    `It ${stats.rescue_basis === "checkmates" ? "delivered checkmate" : "made the capture"} ${fmtN(rescue.count)} times across ${fmtN(n)} games — your finisher.`);
+  const prot = stats.most_protected;
+  if (prot) add("protected", "Most protected",
+    `Your army rallies around your ${prot.piece}`,
+    `At the start of your turns, it was attacked and defended ${fmtN(prot.count)} times in ${fmtN(n)} games — the piece you refuse to lose.`);
+  const queen = stats.queen || {};
+  if (queen.avg_first_move != null) add("queen", "Queen adventures",
+    `Your queen joins the party around move ${Math.round(queen.avg_first_move)}`,
+    `She's out by move 10 in ${Math.round(queen.out_by_move_10_pct)}% of games and still standing at the end in ${Math.round(queen.survival_pct)}% of ${fmtN(queen.games)} games.`);
+  const king = stats.king || {};
+  if (king.max_distance_from_home) add("king", "King walks",
+    `Your king has wandered ${king.max_distance_from_home} squares from home`,
+    king.avg_moves_in_wins != null
+      ? `In your wins he moves ${king.avg_moves_in_wins.toFixed(1)} times a game on average, based on ${fmtN(king.wins)} wins — a fighting king, not a bystander.`
+      : `Based on ${fmtN(n)} games.`);
+  if (stats.promotions) {
+    const to = stats.promotions_to;
+    const favourite = Object.keys(to).sort((a, b) => to[b] - to[a])[0] || "queen";
+    add("pawns", "Pawn heroes",
+      `${fmtN(stats.promotions)} of your pawns made it all the way`,
+      `Promotions in ${fmtN(stats.promotion_games)} of ${fmtN(n)} games, most often to a ${favourite}.`);
+  }
+  const first = stats.first_capture || {};
+  if (first.avg_move != null) add("first-capture", "First blood",
+    `First capture lands around move ${Math.round(first.avg_move)}`,
+    `You make it ${Math.round(first.player_first_pct)}% of the time, based on ${fmtN(first.games)} games with a capture.`);
+  return cards;
+}
+export function funShareText(stats) {
+  const cards = stats.cards || funCards(stats);
+  if (!cards.length) return "";
+  const glyph = (card) => {
+    for (const name of Object.keys(FUN_GLYPHS)) {
+      if (card.headline.includes(name)) return FUN_GLYPHS[name];
+    }
+    return "♟";
+  };
+  return [`My Blunder Atlas piece personality (based on ${Number(stats.games_parsed).toLocaleString("en-US")} games):`,
+    ...cards.slice(0, 5).map((c) => `${glyph(c)} ${c.headline}`),
+    "Your personal chess coach, trained on your own games — msreekumar.github.io/blunder-atlas",
+  ].join("\n");
+}
 
 /* ------------------------------------------------------------------ */
 /* Returning-visitor storage (v0.7.1, local-first, no accounts).      */
@@ -1080,8 +1599,23 @@ if (typeof document !== "undefined") {
   }
 
 
-  function coachCard(summary) {
+  function principlesHtml(principles) {
+    const chosen = principles
+      ? [principles.primary, ...(principles.supporting || [])].filter(Boolean)
+      : [];
+    if (!chosen.length) {
+      return principles?.note
+        ? `<p class="note">${esc(principles.note)}</p>` : "";
+    }
+    const items = chosen.map((item) => `<li><b>${item.role === "primary" ? "Start here" : "Also train"}: ${esc(item.name)}.</b>
+      <i>${esc(item.question)}</i> ${esc(item.why)}</li>`).join("");
+    return `<h3 class="principles-h">🧭 Thinking principles for your game</h3>
+      <ul class="principles">${items}</ul>
+      <p class="note">${esc(principles.attribution)}</p>`;
+  }
+  function coachCard(summary, principles = null) {
     const c = coachSummary(summary);
+    const chosenPrinciples = principles || selectPrinciples(summary);
     const strengths = c.strengths.length
       ? `<div class="strength-grid">` + c.strengths.map((x) =>
           `<div class="strength-chip"><b>✓ ${esc(x.title)}</b><span>${esc(x.evidence)}</span></div>`).join("") + "</div>"
@@ -1091,11 +1625,11 @@ if (typeof document !== "undefined") {
       : "";
     return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
       <h2>${esc(c.headline)}</h2>
-      <h3 class="strengths-h">What's already working</h3>${strengths}${focus}</article>`;
+      <h3 class="strengths-h">What's already working</h3>${strengths}${focus}${principlesHtml(chosenPrinciples)}</article>`;
   }
 
-  function weekCard(summary, repairs) {
-    const actions = weeklyActions(summary, repairs);
+  function weekCard(summary, repairs, principles = null) {
+    const actions = weeklyActions(summary, repairs, principles);
     const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
@@ -1240,12 +1774,44 @@ if (typeof document !== "undefined") {
       } else persistDrills();
       $("drills-slot").innerHTML = drillCard();
       wireDrills();
+    wireFunShare(funStats);
     });
     $("drill-restart")?.addEventListener("click", () => {
       drillState = { index: 0, score: 0, answered: false, finished: false };
       persistDrills();
       $("drills-slot").innerHTML = drillCard();
       wireDrills();
+    });
+  }
+
+  function funCard(funStats) {
+    if (!funStats?.cards?.length) {
+      return `<article class="card fun"><h2>🎉 Your piece personality</h2>
+        <p>Refresh your review and this fills with the joyful layer:
+        your workhorse piece, the one you give away most, your rescue
+        piece, queen adventures and king walks — from your own games.</p></article>`;
+    }
+    const cards = funStats.cards.map((c) => `<div class="fun-chip">
+      <b>${esc(c.headline)}</b><span>${esc(c.detail)}</span></div>`).join("");
+    return `<article class="card fun"><h2>🎉 Your piece personality</h2>
+      <p class="note">The joyful layer — which pieces you love, lose,
+      protect and win with. Smile, then run the en-prise check for the
+      one you give away.</p>
+      <div class="fun-grid">${cards}</div>
+      <p class="note">Based on ${fmt(funStats.games_parsed)} games with
+      readable scoresheets${funStats.games_skipped ? ` (${fmt(funStats.games_skipped)} skipped)` : ""}.</p>
+      <button type="button" id="fun-share" class="secondary">Copy my piece personality</button>
+      <p id="fun-share-status" class="note" aria-live="polite"></p></article>`;
+  }
+  function wireFunShare(funStats) {
+    $("fun-share")?.addEventListener("click", async () => {
+      const text = funStats?.share_text || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        $("fun-share-status").textContent = "Copied — paste it anywhere.";
+      } catch {
+        $("fun-share-status").textContent = text;
+      }
     });
   }
 
@@ -1269,6 +1835,9 @@ if (typeof document !== "undefined") {
     const s = summary.sections;
     const o = s.overall[0];
     const repairs = options.repairs || openingRepairs(games);
+    const principles = options.principles || selectPrinciples(summary);
+    const funStats = options.funStats ||
+      (games.length ? computeFunStats(games) : null);
     const period = summary.months ? `last ${summary.months} months` : "all history";
     const savedDrills = loadDrillProgress(localStorage);
     drillState = savedDrills
@@ -1282,8 +1851,9 @@ if (typeof document !== "undefined") {
           times in ${esc(summary.timezone)}</span>
       </div>
       ${options.deltaHtml || ""}
-      ${coachCard(summary)}
-      ${weekCard(summary, repairs)}
+      ${coachCard(summary, principles)}
+      ${weekCard(summary, repairs, principles)}
+      ${funCard(funStats)}
       ${openingRepairCards(repairs)}
       <div id="drills-slot">${drillCard()}</div>
       ${accountabilityCard(summary, repairs, options.plan || null)}
@@ -1451,14 +2021,18 @@ if (typeof document !== "undefined") {
       const repairs = openingRepairs(games);
       const plan = accountabilityPlan(summary, repairs);
       const coach = coachSummary(summary);
+      const principles = selectPrinciples(summary);
+      label.textContent = "Meeting your pieces…";
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const funStats = computeFunStats(games);
       const saved = saveAnalysis(localStorage, {
         username, months, tz, savedAt: new Date().toISOString(),
-        games: summary.games, summary, repairs,
+        games: summary.games, summary, repairs, principles, funStats,
         coach: { focus: coach.focus?.title || null,
                  target: plan.target, retestDate: plan.retestDate },
         plan,
       });
-      render(summary, games, { repairs, plan,
+      render(summary, games, { repairs, plan, principles, funStats,
         deltaHtml: deltaHtml(saved.entry) });
       showWelcome(saved.ok ? saved.entry : null);
       if (!saved.ok) {
@@ -1533,7 +2107,10 @@ if (typeof document !== "undefined") {
     if (entry) {
       fillForm(entry.username, entry.months, entry.tz);
       render(entry.summary, [], { repairs: entry.repairs || [],
-        plan: entry.plan || null, deltaHtml: deltaHtml(entry) });
+        plan: entry.plan || null,
+        principles: entry.principles || null,
+        funStats: entry.funStats || null,
+        deltaHtml: deltaHtml(entry) });
       showWelcome(entry);
     }
   }

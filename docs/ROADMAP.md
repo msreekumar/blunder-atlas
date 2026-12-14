@@ -150,7 +150,7 @@
 - Local-first privacy: no accounts, nothing sent to a server;
   clearing browser data erases it
 
-## v0.7.2 — Thinking principles (local, awaiting push approval)
+## v0.7.2 — Thinking principles (shipped)
 - Small library of paraphrased thinking habits inspired by GM Igor
   Smirnov's thinking-system approach (no course content), mapped
   deterministically to the diagnosis: allowed tactics -> "what does
@@ -162,7 +162,22 @@
   triggering number; no engine data -> none chosen
 - Woven into coach summary, plan checklist, space dashboard, and
   drill explanations; rule-based templates, no LLM
-- Follow-up: mirror on the hosted demo (JS) in a later pass
+- Hosted-demo mirror shipped in v0.8 (Layer-0-adapted selection)
+
+## v0.8 — Launch pack (shipped)
+- Thinking principles mirrored on the hosted demo + local web app:
+  same paraphrased habits/attribution, selection adapted honestly
+  to Layer-0 signals (mate losses, steadiness, windows, openings,
+  colour gap) with the basis stated; weekly actions train the
+  primary principle's question
+- Piece-personality fun stats: Python exact board tracking
+  (`funstats.py`) + JS SAN/board tracker in the browser, verified
+  identical on a real 4,090-game dataset; favorite/most-given-away/
+  rescue/most-protected pieces, queen adventures, king walks, pawn
+  heroes, first blood — shareable cards + copy-to-share text in the
+  demo and personal space (snapshot-cached there)
+- Launch readiness: README/LAUNCH refreshed for LinkedIn traffic;
+  profile polish remains a five-minute manual step (see LAUNCH.md)
 
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard

@@ -38,6 +38,9 @@ import {
   importSavedState,
   progressDelta,
   savedAnalysisStatus,
+  selectPrinciples,
+  computeFunStats,
+  extractSanMoves,
 } from "../../docs/app.js";
 import { readFileSync } from "node:fs";
 
@@ -458,4 +461,80 @@ test("mobile CSS: viewport, tap targets, no fixed overflow widths", () => {
   assert.ok(css.includes("minmax(min(320px,100%),1fr)"));
   assert.ok(!/(^|[^-])width:\s*(7\d\d|[89]\d\d|\d{4,})px/.test(css),
     "no fixed widths wider than a phone viewport");
+});
+
+
+test("selectPrinciples: Layer-0 signals choose king safety first", () => {
+  const summary = { sections: {
+    overall: [{ n: 4090, wins: 2032, draws: 159, losses: 1899,
+                score_pct: 51.6, residual_pp: 1.5 }],
+    by_termination: [{ label: "checkmated", n: 1202, wins: 0,
+                       draws: 0, losses: 1202, score_pct: 0 }],
+    by_daypart_vs_expected: [
+      { label: "15:00-19:00", n: 272, score_pct: 59.7, residual_pp: 9.3 },
+      { label: "02:00-06:00", n: 1239, score_pct: 48.7, residual_pp: -1.3 }],
+    by_opening: [{ label: "Slav Defense", n: 57, score_pct: 41.2 }],
+    by_color: [
+      { label: "white", n: 2045, score_pct: 53.1 },
+      { label: "black", n: 2045, score_pct: 50.1 }],
+    after_previous: [{ label: "after a L", n: 1792, score_pct: 51.4 }],
+  } };
+  const chosen = selectPrinciples(summary);
+  assert.equal(chosen.primary.id, "king_safety_first");
+  assert.match(chosen.primary.why, /63% of your losses/);
+  assert.match(chosen.primary.why, /4,090 games/);
+  assert.equal(chosen.supporting[0].id, "opponent_threat_check");
+  assert.match(chosen.attribution, /Smirnov/);
+  assert.match(chosen.basis, /Layer-0/);
+  const empty = selectPrinciples({ sections: { overall: [
+    { n: 5, wins: 2, draws: 1, losses: 2, score_pct: 50 }] } });
+  assert.equal(empty.primary, null);
+  assert.match(empty.note, /Not enough/);
+});
+
+const funGame = (pgn, over = {}) => game({ pgn, ...over });
+const SCHOLARS = '[White "Hero"]\n[Black "Villain"]\n\n1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0';
+const EN_PASSANT_CASTLE = '[White "Hero"]\n\n1. e4 a6 2. e5 d5 3. exd6 cxd6 4. Nf3 Nf6 5. Bc4 e6 6. O-O Be7 *';
+const PROMOTION_RACE = '[White "Hero"]\n\n1. h4 a5 2. h5 a4 3. h6 a3 4. hxg7 axb2 5. gxh8=Q bxa1=Q *';
+const FOOLS_MATE_BLACK = '[Black "Hero"]\n\n1. f3 e5 2. g4 Qh4# 0-1';
+const PROTECTED_BISHOP = '[White "Hero"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Bd2 Bxd2+ 8. Nbxd2 d5 9. exd5 Nxd5 *';
+
+test("computeFunStats: parity fixtures (mate, e.p., castle, promotion)", () => {
+  const scholars = computeFunStats([funGame(SCHOLARS)]);
+  assert.equal(scholars.games_parsed, 1);
+  assert.deepEqual(scholars.moved, { pawn: 1, bishop: 1, queen: 2 });
+  assert.deepEqual(scholars.mates_by, { queen: 1 });
+  assert.deepEqual(scholars.protected, {}); // Qh5 attacked, undefended
+  assert.equal(scholars.queen.avg_first_move, 3);
+  assert.equal(scholars.first_capture.avg_move, 4);
+
+  const ep = computeFunStats([funGame(EN_PASSANT_CASTLE, { result: "D" })]);
+  assert.deepEqual(ep.captures_by, { pawn: 1 });
+  assert.deepEqual(ep.given_away, { pawn: 1 });
+  assert.equal(ep.moved.king, 1);
+  assert.equal(ep.king.max_distance_from_home, 2);
+
+  const promo = computeFunStats([funGame(PROMOTION_RACE, { result: "D" })]);
+  assert.equal(promo.promotions, 1);
+  assert.deepEqual(promo.promotions_to, { queen: 1 });
+  assert.deepEqual(promo.given_away, { pawn: 1, rook: 1 });
+  assert.equal(promo.queen.survival_pct, 100);
+
+  const black = computeFunStats([funGame(FOOLS_MATE_BLACK, { color: "black" })]);
+  assert.deepEqual(black.mates_by, { queen: 1 });
+  assert.equal(black.queen.avg_first_move, 2);
+
+  const prot = computeFunStats([funGame(PROTECTED_BISHOP, { result: "D" })]);
+  assert.deepEqual(prot.protected, { bishop: 1 });
+  assert.deepEqual(prot.most_protected, { piece: "bishop", count: 1 });
+
+  const illegal = computeFunStats([
+    funGame('[White "Hero"]\n\n1. e4 e5 2. Ke3 *'),
+    funGame(SCHOLARS),
+  ]);
+  assert.equal(illegal.games_parsed, 1);
+  assert.equal(illegal.games_skipped, 1);
+  assert.match(illegal.share_text, /piece personality/);
+  assert.deepEqual(extractSanMoves(SCHOLARS),
+    ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]);
 });

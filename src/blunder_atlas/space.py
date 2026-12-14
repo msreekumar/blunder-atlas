@@ -12,6 +12,7 @@ from datetime import date
 
 from .coach import (coach_summary, metric_label, render_coach_html,
                     render_glossary_html)
+from .funstats import render_fun_stats_html
 from .plan import MOTIF_LABELS
 from .profile import progress_rows
 
@@ -56,7 +57,8 @@ def _fmt(value) -> str:
 
 def render_space_html(profile: dict, games_count: int,
                       ratings: dict, snapshots: list[dict],
-                      plan: dict | None, drills: list[dict]) -> str:
+                      plan: dict | None, drills: list[dict],
+                      fun_stats: dict | None = None) -> str:
     esc = html.escape
     name = profile["display_name"]
     parts = [
@@ -94,6 +96,10 @@ def render_space_html(profile: dict, games_count: int,
         engine_snaps_all[-1]["payload"] if engine_snaps_all else None,
         plan)
     parts.append(render_coach_html(summary))
+    if fun_stats is None:
+        fun_snaps = [s for s in snapshots if s["kind"] == "funstats"]
+        fun_stats = fun_snaps[-1]["payload"] if fun_snaps else None
+    parts.append(render_fun_stats_html(fun_stats))
 
     # progress
     rows = progress_rows(snapshots)

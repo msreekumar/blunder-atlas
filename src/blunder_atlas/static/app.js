@@ -11,6 +11,122 @@ const flag = (b) => (b.small_sample
 const ci = (b) => `${b.ci_low.toFixed(1)}–${b.ci_high.toFixed(1)}`;
 
 
+/* Thinking principles (v0.8 mirror of docs demo; Layer-0 basis). */
+const PRINCIPLES_ATTRIBUTION =
+  "Thinking habits inspired by GM Igor Smirnov's thinking-system " +
+  "approach, paraphrased in our own words and chosen from your " +
+  "numbers — not course material. On this page the choice uses " +
+  "your game patterns only; the local app also uses engine and " +
+  "tactic-motif diagnosis.";
+const PRINCIPLES = [
+  { id: "opponent_threat_check", name: "Ask what your opponent wants",
+    question: "What does my opponent want to do next — and what is en prise after my move?",
+    explanation: "Before settling on a move, look at the position from the other side: their checks, captures, forks and pins after your move. Most allowed tactics are visible one breath before they happen." },
+  { id: "candidate_moves", name: "Name your candidate moves",
+    question: "What are my 2–3 candidate moves — and what is the opponent's best reply to each?",
+    explanation: "Don't play the first move that looks fine. Name a short list, then test each against the reply you'd least like to see. The habit finds shots you were missing and filters moves that walk into one." },
+  { id: "improve_worst_piece", name: "Improve your worst piece",
+    question: "Which of my pieces is doing the least — and where would it be happy?",
+    explanation: "When there is no tactic, the middlegame question is simple: find the piece with no job and give it one. Quiet improvement beats forcing moves that aren't there." },
+  { id: "prophylaxis", name: "Stop their plan before it starts",
+    question: "What is my opponent planning — and can I make it harder before improving my own position?",
+    explanation: "Prophylaxis is one move spent on their idea so your next three moves are free. Especially in the middlegame, preventing counterplay is often stronger than creating your own." },
+  { id: "simplify_when_ahead", name: "When ahead, simplify and squeeze",
+    question: "I'm better — which trade kills their counterplay and makes the win boring?",
+    explanation: "A winning position doesn't need brilliance; it needs fewer chances for the opponent. Trade pieces (not pawns), restrict their active pieces, then push. Boring is good." },
+  { id: "fight_back", name: "When worse, stay resourceful",
+    question: "I'm worse — what is my most annoying, hardest-to-refute try?",
+    explanation: "Losing positions are saved by making the opponent solve problems: active pieces, tricky threats, no free simplifications for them. Keep asking questions until the end." },
+  { id: "king_safety_first", name: "King safety before adventure",
+    question: "Is my king safe — castled, with luft and a covered back rank — before I attack or grab?",
+    explanation: "An exposed king turns every tactic into a mate threat. Castle early, mind the back rank, and don't open lines toward your own king for a pawn." },
+  { id: "forward_pressure", name: "Forward pressure, only when signals cluster",
+    question: "Do several signals point the same way — lead in development, their king exposed, a target to hit — before I push forward?",
+    explanation: "Moving forward and creating a threat is powerful when the position backs it up, and just loosening when it doesn't. Attack when the signals cluster; improve pieces when they don't." },
+];
+const PRINCIPLE_BY_ID = Object.fromEntries(PRINCIPLES.map((p) => [p.id, p]));
+
+function selectPrinciples(summary) {
+  const s = summary?.sections || {};
+  const overall = (s.overall || [])[0] || null;
+  const candidates = []; // [priority, id, why]
+  const fmtN = (n) => Number(n).toLocaleString("en-US");
+  // Mate losses: the clearest Layer-0 king-safety signal.
+  const mateRow = (s.by_termination || []).find((r) => r.label === "checkmated");
+  if (overall && mateRow && overall.losses >= 30) {
+    const share = (100 * mateRow.losses) / overall.losses;
+    if (share >= 35) {
+      candidates.push([10, "king_safety_first",
+        `${share.toFixed(0)}% of your losses end in checkmate (${fmtN(mateRow.losses)} of ${fmtN(overall.losses)} losses, based on ${fmtN(overall.n)} games) — king safety and back-rank checks are the habit to build first.`]);
+    }
+  }
+  // Steadiness after a loss.
+  const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
+  if (overall && afterLoss && afterLoss.n >= 100 &&
+      afterLoss.score_pct <= overall.score_pct - 5) {
+    candidates.push([20, "candidate_moves",
+      `After a loss you score ${afterLoss.score_pct.toFixed(1)} points per 100 games vs ${overall.score_pct.toFixed(1)} overall, based on ${fmtN(afterLoss.n)} games — naming candidates and their best replies slows the spiral down.`]);
+  }
+  // Weak window vs strong window.
+  const dayparts = (s.by_daypart_vs_expected || [])
+    .filter((r) => r.n >= 100 && r.residual_pp != null);
+  if (dayparts.length) {
+    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
+    const best = dayparts.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a));
+    if (worst.residual_pp <= -1 && worst.label !== best.label) {
+      candidates.push([30, "opponent_threat_check",
+        `In your ${worst.label} window you score about ${Math.abs(worst.residual_pp).toFixed(0)} fewer points per 100 games than ratings predicted, based on ${fmtN(worst.n)} games — tired chess lets tactics in, so the opponent-threat check matters most there.`]);
+    }
+    if (best.residual_pp >= 3) {
+      candidates.push([60, "forward_pressure",
+        `Your ${best.label} chess runs about ${Math.abs(best.residual_pp).toFixed(0)} extra points per 100 games above expectation, based on ${fmtN(best.n)} games — when you're fresh, your signals cluster; trust forward play then.`]);
+    }
+  }
+  // Leaking opening -> worst piece / plan.
+  const leaking = (s.by_opening || []).filter((r) => r.n >= 30 && r.score_pct < 45)
+    .sort((a, b) => a.score_pct - b.score_pct)[0];
+  if (leaking) {
+    candidates.push([40, "improve_worst_piece",
+      `${leaking.label} scores ${leaking.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(leaking.n)} games — usually one piece is left without a job in that structure.`]);
+  }
+  // Colour gap -> prophylaxis with the weaker colour.
+  const colors = Object.fromEntries((s.by_color || []).map((r) => [r.label, r]));
+  if (colors.white && colors.black && colors.white.n >= 100 && colors.black.n >= 100) {
+    const gap = Math.abs(colors.white.score_pct - colors.black.score_pct);
+    if (gap >= 6) {
+      const weaker = colors.white.score_pct < colors.black.score_pct ? "White" : "Black";
+      const row = weaker === "White" ? colors.white : colors.black;
+      candidates.push([50, "prophylaxis",
+        `As ${weaker} you score ${row.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(row.n)} games — a ${gap.toFixed(0)}-point gap to your other colour. With ${weaker}, stop their plan first, then improve.`]);
+    }
+  }
+  // Fighting back as a strength (steadiness), supporting slot.
+  if (overall && afterLoss && afterLoss.n >= 100 &&
+      afterLoss.score_pct >= overall.score_pct - 1) {
+    candidates.push([70, "fight_back",
+      `A strength to keep: after a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(afterLoss.n)} games. You stay resourceful — opponents have to finish you off.`]);
+  }
+  candidates.sort((a, b) => a[0] - b[0]);
+  const picked = [];
+  const seen = new Set();
+  for (const [, id, why] of candidates) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const base = PRINCIPLE_BY_ID[id];
+    picked.push({ ...base, role: picked.length ? "supporting" : "primary", why });
+    if (picked.length === 3) break;
+  }
+  return {
+    primary: picked[0] || null,
+    supporting: picked.slice(1),
+    attribution: PRINCIPLES_ATTRIBUTION,
+    basis: "Layer-0 game patterns (no engine data on this page)",
+    note: picked.length ? null :
+      "Not enough pattern data yet to choose a principle honestly — play more games and this picks itself from your numbers.",
+  };
+}
+
+
 /* Coach-voice summary (presentation only; mirrors coach.py rules).
    Strengths are earned from data with samples cited — never generic. */
 function coachSummary(summary) {
@@ -176,8 +292,15 @@ function coachCard(summary) {
   const focus = c.focus
     ? `<div class="focus-box"><h3>${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p></div>`
     : "";
+  const principles = selectPrinciples(summary);
+  const chosen = [principles.primary, ...(principles.supporting || [])].filter(Boolean);
+  const principlesHtml = chosen.length
+    ? `<h3 class="principles-h">🧭 Thinking principles for your game</h3><ul class="principles">` +
+      chosen.map((item) => `<li><b>${item.role === "primary" ? "Start here" : "Also train"}: ${esc(item.name)}.</b> <i>${esc(item.question)}</i> ${esc(item.why)}</li>`).join("") +
+      `</ul><p class="note">${esc(principles.attribution)}</p>`
+    : (principles.note ? `<p class="note">${esc(principles.note)}</p>` : "");
   return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
-    <h2>${esc(c.headline)}</h2>${strengths}${focus}</article>`;
+    <h2>${esc(c.headline)}</h2>${strengths}${focus}${principlesHtml}</article>`;
 }
 
 function glossaryCard() {
@@ -206,7 +329,8 @@ function openingRepairCards(summary) {
 }
 function weekCard(summary) {
   const c = coachSummary(summary);
-  const actions = [...c.weekly_actions,
+  const principle = selectPrinciples(summary).primary;
+  const actions = [...(principle ? [`Train your principle — ${principle.name}: ask “${principle.question}” before every move in training games.`] : []), ...c.weekly_actions,
     "Two rounds of defensive drills: before every move, ask what is en prise and what forks exist after my move."].slice(0, 5);
   const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
   let saved = {};
