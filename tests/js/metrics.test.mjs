@@ -9,6 +9,13 @@ import {
   analyzeGames,
   coachSummary,
   GLOSSARY,
+  openingRepairs,
+  weeklyActions,
+  accountabilityPlan,
+  STARTER_DRILLS,
+  checkDrillAnswer,
+  normalizeDrillGuess,
+  boardSquares,
   bucket,
   daypart,
   fetchUserGames,
@@ -232,4 +239,79 @@ test("coachSummary: strengths first, plain language, no generic praise", () => {
     { label: "all games", n: 5, score_pct: 80, residual_pp: 30 }] } });
   assert.equal(empty.strengths.length, 0);
   assert.ok(GLOSSARY.some(([term]) => term === "Points scored"));
+});
+
+test("openingRepairs: leaking lines with color, endings, advice, links", () => {
+  const games = [];
+  for (let i = 0; i < 40; i++) {
+    games.push(game({
+      opening: "Caro-Kann Defense Classical",
+      color: "black",
+      result: i < 14 ? "W" : i < 18 ? "D" : "L",
+      termination: i >= 18 ? (i % 2 ? "checkmated" : "resigned") : "resigned",
+      game_id: `https://www.chess.com/game/live/${1000 + i}`,
+      end_time_ms: Date.UTC(2026, 0, 1 + i),
+    }));
+  }
+  for (let i = 0; i < 40; i++) {
+    games.push(game({ opening: "London System", result: "W" }));
+  }
+  for (let i = 0; i < 10; i++) {
+    games.push(game({ opening: "Tiny Sample Gambit", result: "L" }));
+  }
+  const repairs = openingRepairs(games);
+  assert.equal(repairs.length, 1);
+  const r = repairs[0];
+  assert.equal(r.name, "Caro-Kann Defense Classical");
+  assert.equal(r.games, 40);
+  assert.equal(r.pointsPer100, 40);
+  assert.equal(r.color, "Black");
+  assert.ok(r.whatIsHappening.includes("based on 40 games"));
+  assert.ok(r.whatIsHappening.includes("checkmate"));
+  assert.ok(r.advice.includes("Caro-Kann"));
+  assert.ok(r.advice.includes("last five losses"));
+  assert.equal(r.sampleGames.length, 3);
+  assert.ok(r.sampleGames[0].endsWith("/1039")); // most recent loss first
+  assert.equal(openingRepairs(games.filter((g) => g.opening === "London System")).length, 0);
+});
+
+test("weeklyActions + accountability: concrete, cited, dated", () => {
+  const summary = { sections: {
+    overall: [{ label: "all games", n: 1000, score_pct: 50, residual_pp: 0 }],
+    by_daypart_vs_expected: [
+      { label: "02:00-06:00", n: 400, score_pct: 46, residual_pp: -4 },
+      { label: "15:00-19:00", n: 200, score_pct: 58, residual_pp: 8 }],
+    after_previous: [{ label: "after a L", n: 400, score_pct: 42 }],
+  } };
+  const repairs = [{ name: "Slav Defense", games: 60, pointsPer100: 41.2,
+    whatIsHappening: "41.2 points per 100 games, based on 60 games." }];
+  const actions = weeklyActions(summary, repairs);
+  assert.ok(actions.length >= 3 && actions.length <= 5);
+  assert.ok(actions.some((a) => a.id === "session-window" && a.text.includes("Hard stop")));
+  assert.ok(actions.some((a) => a.id === "opening-repair" && a.text.includes("Slav Defense")));
+  assert.ok(actions.some((a) => a.id === "starter-drills"));
+  assert.ok(actions.some((a) => a.id === "steadiness" && a.text.includes("Two-loss")));
+  assert.ok(actions.every((a) => a.why.length > 10));
+  const plan = accountabilityPlan(summary, repairs, new Date("2026-12-14T00:00:00Z"));
+  assert.equal(plan.retestDate, "2027-01-11");
+  assert.ok(plan.target.includes("41.2") && plan.target.includes("46.2"));
+  assert.ok(plan.text.includes("re-run"));
+});
+
+test("starter drills: answer checking SAN/UCI, board parsing", () => {
+  assert.equal(STARTER_DRILLS.length, 8);
+  for (const d of STARTER_DRILLS) {
+    assert.ok(d.accepted.length >= 1, d.id);
+    const [san, uci] = d.accepted[0];
+    assert.ok(checkDrillAnswer(d, san), `${d.id} SAN`);
+    assert.ok(checkDrillAnswer(d, uci), `${d.id} UCI`);
+    assert.ok(checkDrillAnswer(d, ` ${san.replace(/[+#]$/, "")} `), `${d.id} bare SAN`);
+    assert.equal(checkDrillAnswer(d, "Ke2"), false, `${d.id} wrong move`);
+    assert.equal(checkDrillAnswer(d, ""), false);
+    const { rows, turn } = boardSquares(d.fen);
+    assert.equal(rows.length, 8);
+    assert.ok(rows.every((row) => row.length === 8));
+    assert.ok(turn === "w" || turn === "b");
+  }
+  assert.equal(normalizeDrillGuess("0-0+"), "o-o");
 });

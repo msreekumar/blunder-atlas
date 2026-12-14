@@ -18,8 +18,13 @@ in a glossary at the bottom of each report, not as labels you must decode.
 — live demo, no install needed
 (Settings → Pages → deploy from `main`, `/docs` folder).
 
-Enter any Chess.com username and get the full dashboard. There is no
-server behind it: your browser fetches that player's public archives
+Enter any Chess.com username and meet your coach. The page is
+coach-first, not table-first: strengths first, one focus, a "Your
+week" checklist you can tick off, opening-repair cards built from
+your own losses (with sample games), playable starter defensive
+drills in the page, and a four-week re-test deal — with every
+detailed table collapsed under "See the numbers behind this" for
+when you want the evidence. There is no server behind it: your browser fetches that player's public archives
 directly from the Chess.com Published-Data API (which sends CORS
 headers), analyzes them on the page with a JavaScript port of the Python
 metrics core, and stores nothing. The JS port is verified for exact
@@ -51,7 +56,7 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.6.1 (coach-voice presentation pass on the v0.6 personal space; hosted demo is Layer 0)
+## Status: v0.7.0 (coach-first live page: week checklist, opening repairs, in-page starter drills; hosted demo is Layer 0)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
@@ -99,11 +104,17 @@ Working now:
   remains Layer-0 only for now — engine analysis runs on your machine
   (browser Stockfish WASM is future work).
 
-- **Web app + static demo**: open it, type a Chess.com username, pick a
-  period and timezone, and get a dashboard — KPI cards, daypart score vs
-  Elo expectation, score by hour, best/leaking openings, color and time
-  class, tilt and session patterns, termination breakdown. Runs locally
-  via FastAPI, or server-free as a GitHub Pages site from `docs/`.
+- **Web app + static demo (v0.7 coach-first)**: open it, type a
+  Chess.com username, and meet your coach — strengths first, one
+  focus, a tickable "Your week" checklist (remembered per username
+  in your browser), opening-repair cards from your own losses with
+  sample-game links, playable starter drills (hanging pieces and
+  forks) in the page, and a four-week re-test deal. All detailed
+  tables sit collapsed under "See the numbers behind this".
+  Personalized drills from your own games run locally today
+  (`engine --motifs --drills`); browser Stockfish WASM is next.
+  Runs locally via FastAPI, or server-free as a GitHub Pages site
+  from `docs/`.
 - **Ingest** from the Chess.com Published-Data API and the Lichess
   public API (both read-only, no key/token, serial requests, local
   cache) and from PGN files (OTB scoresheets, anything with headers).

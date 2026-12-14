@@ -449,6 +449,207 @@ export const GLOSSARY = [
   ["Blunder / mistake", "A blunder drops your winning chances by 20+ points, a mistake by 10+. One move, one moment — a trainable pattern."],
 ];
 
+
+/* ------------------------------------------------------------------ */
+/* Coach-first presentation helpers (v0.7). Presentation only: these  */
+/* read the same summary/games the metrics produced; no numbers are  */
+/* recomputed differently. Opening repair grouping reuses bucket().  */
+/* ------------------------------------------------------------------ */
+const OPENING_ADVICE = [
+  [/caro/i, "In the Caro-Kann the repair is usually one pawn break, not a new repertoire: check whether you are meeting …c5 or …e5 prepared, and whether your light-squared bishop gets a plan before the centre opens."],
+  [/slav|semi-slav/i, "In Slav structures, name your pawn-break plan before move 10 — …c5 or …e5 as Black, e4 or c5 as White — and check your queen's bishop is not the piece left without a job."],
+  [/london/i, "In the London, the usual leak is drifting after the setup: pick your plan against …c5 (hold d4, or take and play for e4) and rehearse that one decision."],
+  [/englund/i, "Against the Englund, slow down for the first five moves: develop, return the pawn if it buys safety, and do not chase material while your king is in the centre."],
+  [/sicilian/i, "In Sicilian positions, check the race honestly: whose attack lands first, and is your king safe before you start yours? Repair the first position where that answer surprised you."],
+  [/french/i, "In French structures, give your bad bishop a future early — trade it, reroute it, or open its diagonal — and know your pawn break (…c5 or …f6, or e5/f5 as White)."],
+  [/king'?s indian|indian game|kings indian/i, "In King's Indian structures, the centre decides everything: know whether you are playing …e5/…f5 or …c5, and do not let the pawn chain lock with your pieces on the wrong side."],
+  [/queen'?s gambit|queens gambit/i, "In Queen's Gambit structures, check your minority-attack or central-break plan and whether your queen's bishop gets developed before the position closes."],
+  [/ruy lopez|spanish/i, "In Ruy Lopez structures, repair one middlegame plan — the d4 break timing or the queenside expansion — rather than memorising more moves."],
+  [/italian|giuoco/i, "In Italian Game positions, watch the c3/d4 break: prepare it fully or do not play it, and keep f7 and your own f2 in the pre-move scan."],
+];
+export function openingAdvice(name, color = null) {
+  const hit = OPENING_ADVICE.find(([re]) => re.test(String(name || "")));
+  const base = hit ? hit[1]
+    : "Repair one idea, not a repertoire: find the first position in your recent losses where you did not have a plan, and learn what the plan was.";
+  const side = color ? ` Most of these games were as ${color}, so rehearse it from that side of the board.` : "";
+  return base + side +
+    " Review your last five losses in this line and find the first position you didn't understand — repair that one idea.";
+}
+
+const TERMINATION_PLAIN = {
+  checkmated: "checkmate", resigned: "resignation", timeout: "running out of time",
+  abandoned: "abandoned games", agreed: "agreed draws", repetition: "repetition",
+  stalemate: "stalemate", insufficient: "insufficient material",
+  "50move": "the fifty-move rule", timevsinsufficient: "time vs insufficient material",
+};
+export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
+  const groups = new Map();
+  for (const g of games || []) {
+    if (!g.opening) continue;
+    if (!groups.has(g.opening)) groups.set(g.opening, []);
+    groups.get(g.opening).push(g);
+  }
+  return [...groups.entries()]
+    .filter(([, gs]) => gs.length >= minGames)
+    .map(([name, gs]) => {
+      const b = bucket(name, gs, minGames);
+      const whites = gs.filter((g) => g.color === "white").length;
+      const color = whites >= gs.length * 0.65 ? "White"
+        : whites <= gs.length * 0.35 ? "Black" : "both colours";
+      const losses = gs.filter((g) => g.result === "L");
+      const endCounts = new Map();
+      for (const g of losses) {
+        const key = TERMINATION_PLAIN[String(g.termination || "").toLowerCase()] || "other endings";
+        endCounts.set(key, (endCounts.get(key) || 0) + 1);
+      }
+      const endings = [...endCounts.entries()].sort((a, b) => b[1] - a[1])
+        .slice(0, 2).map(([how, n]) => ({ how, n }));
+      const sampleGames = [...losses]
+        .sort((a, b) => (b.end_time_ms ?? 0) - (a.end_time_ms ?? 0))
+        .filter((g) => /^https?:\/\//.test(String(g.game_id || "")))
+        .slice(0, 3).map((g) => g.game_id);
+      return {
+        name, games: b.n, wins: b.wins, draws: b.draws, losses: b.losses,
+        pointsPer100: b.score_pct, likelyRange: [b.ci_low, b.ci_high],
+        color, endings, sampleGames,
+        advice: openingAdvice(name, color === "both colours" ? null : color),
+        whatIsHappening:
+          `${b.score_pct.toFixed(1)} points per 100 games, based on ${b.n} games` +
+          ` (${b.wins}W/${b.draws}D/${b.losses}L), mostly as ${color}.` +
+          (endings.length
+            ? ` Losses most often end by ${endings.map((e) => `${e.how} (${e.n})`).join(" and ")}.`
+            : ""),
+      };
+    })
+    .filter((r) => r.pointsPer100 < 50)
+    .sort((a, b) => a.pointsPer100 - b.pointsPer100 || b.games - a.games)
+    .slice(0, limit);
+}
+
+export function weeklyActions(summary, repairs = []) {
+  const s = summary.sections || {};
+  const overall = (s.overall || [])[0] || {};
+  const actions = [];
+  const dayparts = (s.by_daypart_vs_expected || [])
+    .filter((r) => r.n >= 100 && r.residual_pp != null);
+  if (dayparts.length) {
+    const best = dayparts.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a));
+    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
+    if (worst.residual_pp <= -1 && worst.label !== best.label) {
+      actions.push({ id: "session-window",
+        text: `Hard stop in your ${worst.label} window this week; put rated games in ${best.label} where you can.`,
+        why: `That window costs about ${Math.abs(worst.residual_pp).toFixed(0)} points per 100 games vs expectation, based on ${worst.n.toLocaleString("en-US")} games.` });
+    } else if (best.residual_pp >= 3) {
+      actions.push({ id: "session-window",
+        text: `Schedule two rated sessions in your ${best.label} window.`,
+        why: `Your best chess already lives there: about ${Math.abs(best.residual_pp).toFixed(0)} extra points per 100 games, based on ${best.n.toLocaleString("en-US")} games.` });
+    }
+  }
+  if (repairs.length) {
+    actions.push({ id: "opening-repair",
+      text: `One opening repair: ${repairs[0].name}. Review the last five losses and repair the first position you didn't understand.`,
+      why: repairs[0].whatIsHappening });
+  }
+  actions.push({ id: "starter-drills",
+    text: "Two rounds of the starter drill pack below (8 positions each): before every move, ask what is en prise and what forks exist after my move.",
+    why: "Hanging pieces and forks are the most trainable leaks for almost every club player; the pre-move check is the habit that stops them." });
+  const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
+  if (afterLoss && afterLoss.n >= 100 && overall.score_pct != null &&
+      afterLoss.score_pct <= overall.score_pct - 5) {
+    actions.push({ id: "steadiness",
+      text: "Two-loss stop rule: two rated losses in a sitting ends rated play for that sitting.",
+      why: `After a loss you score ${afterLoss.score_pct.toFixed(1)} points per 100 games vs ${overall.score_pct.toFixed(1)} overall, based on ${afterLoss.n.toLocaleString("en-US")} games.` });
+  } else if (afterLoss && afterLoss.n >= 100) {
+    actions.push({ id: "steadiness",
+      text: "Keep your reset routine after losses — it is working. Note what you do between games and protect it.",
+      why: `After a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games, based on ${afterLoss.n.toLocaleString("en-US")} games.` });
+  }
+  actions.push({ id: "pre-move-check",
+    text: "In every training game this week, say the check out loud before moving: en prise? forks? king safe?",
+    why: "One habit, checked every move, beats ten new ideas checked never." });
+  return actions.slice(0, 5);
+}
+
+export function accountabilityPlan(summary, repairs = [], now = new Date()) {
+  const retest = new Date(now.getTime() + 28 * 24 * 60 * 60 * 1000);
+  const dateText = retest.toISOString().slice(0, 10);
+  let target;
+  if (repairs.length) {
+    const r = repairs[0];
+    const goal = Math.min(50, Math.round((r.pointsPer100 + 5) * 10) / 10);
+    target = `First target: ${r.name} from ${r.pointsPer100.toFixed(1)} toward ${goal.toFixed(1)} points per 100 games (based on ${r.games} games so far).`;
+  } else {
+    const overall = (summary.sections?.overall || [])[0];
+    target = overall
+      ? `First target: hold or lift your ${overall.score_pct.toFixed(1)} points per 100 games while the new habits bed in.`
+      : "First target: bank a baseline, then we measure the next one against it.";
+  }
+  return { retestDate: dateText, target,
+    text: `We re-test on ${dateText} — about four weeks. Come back, re-run your username, and we compare the same measures on fresh games. ${target}` };
+}
+
+/* Starter drills: generic composed defensive positions (not any
+   player's games). Every FEN and accepted move was verified legal
+   with python-chess during development; accepted lists include the
+   safe alternatives, not only the single best move. */
+export const STARTER_DRILLS = [
+  { id: "hanging-bishop-black", motif: "hanging piece", fen: "6k1/5ppp/8/2b5/3P4/8/5PPP/6K1 b - - 0 1",
+    prompt: "Black to move. The pawn on d4 attacks your bishop. Save it — or take the pawn.",
+    accepted: [["Bxd4","c5d4"],["Bb4","c5b4"],["Bb6","c5b6"],["Ba7","c5a7"],["Bd6","c5d6"],["Be7","c5e7"],["Bf8","c5f8"],["Ba3","c5a3"]],
+    explanation: "Bxd4 wins the pawn that was attacking you. Any safe bishop retreat also works — the habit is noticing the attack before it lands." },
+  { id: "hanging-rook", motif: "hanging piece", fen: "6k1/5ppp/8/8/8/8/1b3PPP/R5K1 w - - 0 1",
+    prompt: "White to move. The bishop on b2 attacks your rook. Move the rook somewhere safe.",
+    accepted: [["Rb1","a1b1"],["Ra4","a1a4"],["Ra5","a1a5"],["Ra6","a1a6"],["Ra7","a1a7"],["Ra8+","a1a8"]],
+    explanation: "The rook cannot capture the bishop — it is diagonal. Rb1 steps aside; Ra4–Ra8+ also keep the rook. En prise check first, every move." },
+  { id: "fork-queen-rook-black", motif: "fork", fen: "1r1q2k1/1p1p1ppp/2N5/8/8/8/5PPP/6K1 b - - 0 1",
+    prompt: "Black to move. The knight on c6 forks your queen and rook. Remove the knight.",
+    accepted: [["bxc6","b7c6"],["dxc6","d7c6"]],
+    explanation: "Either pawn captures the forking knight. When a knight lands near your king, list every square it attacks before you move." },
+  { id: "fork-threat-queen-king", motif: "fork", fen: "6k1/5ppp/8/4n3/7Q/8/5P1P/6K1 w - - 0 1",
+    prompt: "White to move. Black threatens …Nf3+, forking your king and queen. Stop the fork.",
+    accepted: [["Qh3","h4h3"],["Qg3","h4g3"],["Qg4","h4g4"],["Qf4","h4f4"],["Qe7","h4e7"],["Qd8+","h4d8"],["Qh5","h4h5"],["Qh6","h4h6"],["Qh7","h4h7"],["f4","f2f4"]],
+    explanation: "Qh3, Qg3, Qg4 or Qf4 cover f3; moving the queen away or f4 hitting the knight also works. See the fork one move before it happens." },
+  { id: "hanging-queen-rook", motif: "hanging piece", fen: "3r2k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1",
+    prompt: "White to move. The rook attacks your queen down the d-file. Save her — with interest.",
+    accepted: [["Qxd8+","d1d8"]],
+    explanation: "Qxd8+ takes the attacker. When a piece is attacked, first ask: can I capture the attacker?" },
+  { id: "hanging-knight", motif: "hanging piece", fen: "6k1/5ppp/8/8/4p3/3N4/5PPP/6K1 w - - 0 1",
+    prompt: "White to move. The pawn on e4 attacks your knight. Move it somewhere safe.",
+    accepted: [["Ne5","d3e5"],["Nf4","d3f4"],["Nb4","d3b4"],["Nc5","d3c5"],["Nb2","d3b2"],["Nc1","d3c1"],["Ne1","d3e1"]],
+    explanation: "Any safe knight retreat works. Pawns attack diagonally — scan pawn attacks on your pieces every move." },
+  { id: "fork-rook", motif: "fork", fen: "6k1/5ppp/8/8/8/4n3/3P1P1P/5RK1 w - - 0 1",
+    prompt: "White to move. The knight on e3 attacks your rook. Remove it.",
+    accepted: [["fxe3","f2e3"],["dxe3","d2e3"]],
+    explanation: "Either pawn captures the knight. A knight deep in your camp is a fork waiting to happen — challenge it at once." },
+  { id: "fork-queen", motif: "fork", fen: "6k1/5ppp/8/8/8/5n2/3Q2PP/7K w - - 0 1",
+    prompt: "White to move. The knight on f3 attacks your queen. Remove the knight.",
+    accepted: [["gxf3","g2f3"]],
+    explanation: "gxf3 captures the forking knight with the pawn that was guarding it. Check who defends the square the knight landed on." },
+];
+export function normalizeDrillGuess(guess) {
+  return String(guess || "").trim().replace(/\s+/g, "")
+    .replace(/0-0-0/g, "O-O-O").replace(/0-0/g, "O-O")
+    .replace(/[+#?!]+$/g, "").toLowerCase();
+}
+export function checkDrillAnswer(drill, guess) {
+  const g = normalizeDrillGuess(guess);
+  if (!g) return false;
+  return drill.accepted.some(([san, uci]) =>
+    normalizeDrillGuess(san) === g || normalizeDrillGuess(uci) === g);
+}
+export function boardSquares(fen) {
+  const [placement, turn] = String(fen).split(" ");
+  const rows = placement.split("/").map((row) => {
+    const squares = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) squares.push(...Array(Number(ch)).fill(null));
+      else squares.push(ch);
+    }
+    return squares;
+  });
+  return { rows, turn: turn || "w" };
+}
+
 /* ------------------------------------------------------------------ */
 /* Fetching (serial, one month at a time — Chess.com API courtesy)     */
 /* ------------------------------------------------------------------ */
@@ -640,18 +841,159 @@ if (typeof document !== "undefined") {
   function coachCard(summary) {
     const c = coachSummary(summary);
     const strengths = c.strengths.length
-      ? `<h3 class="strengths-h">What's already working</h3><ul>` +
-        c.strengths.map((x) => `<li><b>${esc(x.title)}.</b> ${esc(x.evidence)}</li>`).join("") + "</ul>"
-      : "";
+      ? `<div class="strength-grid">` + c.strengths.map((x) =>
+          `<div class="strength-chip"><b>✓ ${esc(x.title)}</b><span>${esc(x.evidence)}</span></div>`).join("") + "</div>"
+      : `<p>Play a few more games and your strengths will show up here with the numbers that earned them.</p>`;
     const focus = c.focus
-      ? `<h3 class="focus-h">${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p>`
+      ? `<div class="focus-box"><h3>${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p></div>`
       : "";
-    const actions = c.weekly_actions.length
-      ? `<h3>This week</h3><ul>` + c.weekly_actions.map((a) => `<li>${esc(a)}</li>`).join("") + "</ul>"
-      : "";
-    return `<article class="card coach"><h3>💬 From your coach</h3>
-      <p>${esc(c.headline)}</p>${strengths}${focus}${actions}
-      <p class="accountability">${esc(c.accountability)}</p></article>`;
+    return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
+      <h2>${esc(c.headline)}</h2>
+      <h3 class="strengths-h">What's already working</h3>${strengths}${focus}</article>`;
+  }
+
+  function weekCard(summary, repairs) {
+    const actions = weeklyActions(summary, repairs);
+    const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
+    const items = actions.map((a) => `
+      <li><label class="week-item">
+        <input type="checkbox" data-week-action="${esc(a.id)}" ${saved[a.id] ? "checked" : ""}>
+        <span><b>${esc(a.text)}</b><small>${esc(a.why)}</small></span>
+      </label></li>`).join("");
+    const done = actions.filter((a) => saved[a.id]).length;
+    return `<article class="card week"><h2>📅 Your week</h2>
+      <p class="note">Small, concrete, checkable. Tick them off — this
+      browser remembers for ${esc(summary.player)}.</p>
+      <p class="week-progress" id="week-progress">${done} of ${actions.length} done</p>
+      <ul class="week-list">${items}</ul></article>`;
+  }
+
+  function openingRepairCards(repairs) {
+    if (!repairs.length) {
+      return `<article class="card"><h2>♟ Opening repairs</h2>
+        <p>No opening with enough games is clearly leaking right now.
+        Keep trusting your repertoire and spend the week on the
+        pre-move check instead.</p></article>`;
+    }
+    const cards = repairs.map((r) => `<article class="card repair">
+      <h3>${esc(r.name)}</h3>
+      <p class="repair-score">${r.pointsPer100.toFixed(1)} points per 100 games</p>
+      <p>${esc(r.whatIsHappening)}</p>
+      <p><b>One repair idea:</b> ${esc(r.advice)}</p>
+      ${r.sampleGames.length ? `<p class="sample-links">Start with these losses: ` +
+        r.sampleGames.map((url, i) =>
+          `<a href="${esc(url)}" target="_blank" rel="noopener">game ${i + 1}</a>`).join(" · ") + "</p>" : ""}
+      </article>`).join("");
+    return `<section class="repairs"><h2 class="section-title">♟ Opening repairs</h2>
+      <p class="section-note">Not a new repertoire — one idea per line,
+      from your own losses.</p><div class="repair-grid">${cards}</div></section>`;
+  }
+
+  const PIECE_GLYPHS = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙",
+                         k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
+  let drillState = { index: 0, score: 0, answered: false, finished: false };
+  function boardHtml(fen) {
+    const { rows, turn } = boardSquares(fen);
+    const ranks = turn === "b" ? [...rows].reverse() : rows;
+    let html = `<div class="board" role="img" aria-label="Chess position, ${turn === "b" ? "Black" : "White"} to move">`;
+    ranks.forEach((row, ri) => {
+      const rankNum = turn === "b" ? ri + 1 : 8 - ri;
+      const files = turn === "b" ? [...row].reverse() : row;
+      files.forEach((piece, fi) => {
+        const fileIdx = turn === "b" ? 7 - fi : fi;
+        const dark = (fileIdx + rankNum) % 2 === 0;
+        const coord = (fi === 0 ? `<span class="coord rank">${rankNum}</span>` : "") +
+          (ri === 7 ? `<span class="coord file">${"abcdefgh"[fileIdx]}</span>` : "");
+        html += `<div class="square ${dark ? "dark" : "light"}">${coord}` +
+          (piece ? `<span class="piece ${piece === piece.toUpperCase() ? "white-piece" : "black-piece"}">${PIECE_GLYPHS[piece]}</span>` : "") +
+          "</div>";
+      });
+    });
+    return html + "</div>";
+  }
+  function drillCard() {
+    const d = STARTER_DRILLS[drillState.index];
+    if (drillState.finished) {
+      return `<article class="card drills"><h2>🎯 Starter drills</h2>
+        <p class="drill-done">Pack complete — ${drillState.score} of
+        ${STARTER_DRILLS.length}. No shame in the misses; they are
+        exactly the reps that build the check.</p>
+        <button type="button" id="drill-restart">Run it again</button></article>`;
+    }
+    return `<article class="card drills"><h2>🎯 Starter drills — stop the tactic before it lands</h2>
+      <p class="note">Eight defensive positions: hanging pieces and
+      forks. Before you answer, run the check: <b>what is en prise,
+      and what forks exist after my move?</b></p>
+      <p class="drill-meta">Drill ${drillState.index + 1} of ${STARTER_DRILLS.length}
+        · ${esc(d.motif)} · score ${drillState.score}</p>
+      <div class="drill-layout"><div>${boardHtml(d.fen)}</div>
+      <div class="drill-side"><p class="drill-prompt">${esc(d.prompt)}</p>
+      <label for="drill-guess">Your move (SAN like Bxd4, or UCI like c5d4)</label>
+      <div class="drill-controls">
+        <input id="drill-guess" type="text" autocomplete="off"
+          autocapitalize="none" spellcheck="false" placeholder="e.g. Bxd4">
+        <button type="button" id="drill-check">Check</button>
+        <button type="button" id="drill-reveal" class="secondary">Reveal</button>
+      </div>
+      <p id="drill-feedback" class="drill-feedback" aria-live="polite"></p>
+      <button type="button" id="drill-next" class="secondary hidden">Next drill →</button>
+      </div></div>
+      <p class="note">These are starter drills. Drills built from
+      <em>your own</em> missed and allowed tactics need engine
+      analysis — today that runs in the local app
+      (<code>blunder-atlas engine --motifs --drills reports/drills.html</code>);
+      browser Stockfish is the next phase, so they can live right here.</p>
+      </article>`;
+  }
+  function wireDrills() {
+    const d = STARTER_DRILLS[drillState.index];
+    const feedback = $("drill-feedback");
+    const finish = (correct, revealed) => {
+      if (drillState.answered) return;
+      drillState.answered = true;
+      if (correct) drillState.score += 1;
+      feedback.innerHTML = (correct
+        ? `<b class="pos">✓ Exactly.</b> `
+        : revealed ? `<b>Here's the idea.</b> `
+        : `<b>Not quite — no shame, this is the rep.</b> `) +
+        esc(d.explanation) +
+        ` <span class="drill-answer">Accepted: ${d.accepted.map(([san]) => esc(san)).join(", ")}.</span>`;
+      $("drill-next").classList.remove("hidden");
+      $("drill-next").textContent =
+        drillState.index === STARTER_DRILLS.length - 1 ? "Finish pack →" : "Next drill →";
+    };
+    $("drill-check")?.addEventListener("click", () => {
+      const guess = $("drill-guess").value;
+      if (!guess.trim()) { feedback.textContent = "Type a move first — SAN like Bxd4, or UCI like c5d4."; return; }
+      finish(checkDrillAnswer(d, guess), false);
+    });
+    $("drill-guess")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); $("drill-check").click(); }
+    });
+    $("drill-reveal")?.addEventListener("click", () => finish(false, true));
+    $("drill-next")?.addEventListener("click", () => {
+      if (drillState.index === STARTER_DRILLS.length - 1) drillState.finished = true;
+      else drillState.index += 1;
+      drillState.answered = false;
+      $("drills-slot").innerHTML = drillCard();
+      wireDrills();
+    });
+    $("drill-restart")?.addEventListener("click", () => {
+      drillState = { index: 0, score: 0, answered: false, finished: false };
+      $("drills-slot").innerHTML = drillCard();
+      wireDrills();
+    });
+  }
+
+  function accountabilityCard(summary, repairs) {
+    const plan = accountabilityPlan(summary, repairs);
+    return `<article class="card accountability-card"><h2>🤝 Our deal</h2>
+      <p>${esc(plan.text)}</p>
+      <p class="note">Accountability is kind here: same measures,
+      fresh games, and we celebrate what moved before we pick the
+      next focus.</p></article>`;
   }
 
   function glossaryCard() {
@@ -660,76 +1002,95 @@ if (typeof document !== "undefined") {
       GLOSSARY.map(([term, def]) => `<dt><b>${esc(term)}</b></dt><dd>${esc(def)}</dd>`).join("") +
       "</dl></article>";
   }
-function render(summary) {
+
+  function render(summary, games = []) {
     const s = summary.sections;
     const o = s.overall[0];
+    const repairs = openingRepairs(games);
     const period = summary.months ? `last ${summary.months} months` : "all history";
+    drillState = { index: 0, score: 0, answered: false, finished: false };
     $("dashboard").innerHTML = `
       <div class="dash-head">
-        <h2>${esc(summary.player)}</h2>
+        <h2>Welcome back, ${esc(summary.player)}</h2>
         <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
           times in ${esc(summary.timezone)}</span>
       </div>
       ${coachCard(summary)}
-      <div class="kpis">
-        <div class="kpi"><div class="label">Games reviewed</div>
-          <div class="value">${fmt(summary.games)}</div>
-          <div class="sub">${o.wins}W / ${o.draws}D / ${o.losses}L — your journey so far</div></div>
-        <div class="kpi"><div class="label">Points scored</div>
-          <div class="value">${o.score_pct.toFixed(1)}</div>
-          <div class="sub">points per 100 games (win = 1, draw = ½) · likely range ${ci(o)}</div></div>
-        <div class="kpi"><div class="label">Better/worse than expected</div>
-          <div class="value ${o.residual_pp >= 0 ? "pos" : "neg"}">${signed(o.residual_pp)}</div>
-          <div class="sub">extra points per 100 games vs what the ratings predicted</div></div>
-        <div class="kpi"><div class="label">Average move accuracy</div>
-          <div class="value">${summary.mean_player_accuracy ?? "—"}</div>
-          <div class="sub">${summary.accuracy_games
-            ? `based on ${fmt(summary.accuracy_games)} games reporting it`
-            : "not reported for these games"}</div></div>
-      </div>
-      <div class="grid2">
-        <article class="card"><h3>🕐 When you play best — and toughest</h3>
-          <p class="note"><b>What this means:</b> extra points per 100
-          games vs what the ratings predicted, by time of day.
-          <b>What to do:</b> rated games in your strong window; a hard
-          stop in the tough one.</p>
-          ${residualChart(s.by_daypart_vs_expected)}
-          ${bucketTable(s.by_daypart_vs_expected, { residual: true })}
-        </article>
-        <article class="card"><h3>Points by hour of day</h3>
-          <p class="note">Hover a bar for how many games it is based
-          on and its likely range. Faded bars are based on few games.</p>
-          ${hourChart(s.by_hour)}
-          ${bucketTable(s.by_weekday)}
-        </article>
-      </div>
-      <div class="grid2">
-        <article class="card"><h3>♟ Openings (based on 20+ games)</h3>
-          <p class="note"><b>What to do:</b> keep trusting the top lines; repair one idea in a leaking line.</p>
-          ${openingsCard(s.by_opening)}</article>
-        <article class="card"><h3>White, Black, and formats</h3>
-          ${bucketTable(s.by_color)}${bucketTable(s.by_time_class)}
-          <h3 style="margin-top:1rem">Stronger and weaker opponents</h3>
-          ${bucketTable(s.by_opponent_rating)}</article>
-      </div>
-      <div class="grid2">
-        <article class="card"><h3>🔥 Steadiness &amp; sessions</h3>
-          <p class="note"><b>What this means:</b> how you score
-          after a loss, and deep into a sitting. Holding steady after
-          a loss is a strength worth naming.</p>
-          ${bucketTable(s.after_previous)}
-          ${bucketTable(s.by_session_position)}</article>
-        <article class="card"><h3>How games end</h3>
-          ${bucketTable(s.by_termination)}
-          <h3 style="margin-top:1rem">Time of day within each format</h3>
-          ${bucketTable(s.by_daypart_time_class, { residual: true })}</article>
-      </div>
-      ${glossaryCard()}
-      <p class="note" style="color:var(--muted)">Patterns are
-      correlations, not causes. ⚠ means based on few games — a hint,
-      not a verdict.</p>`;
+      ${weekCard(summary, repairs)}
+      ${openingRepairCards(repairs)}
+      <div id="drills-slot">${drillCard()}</div>
+      ${accountabilityCard(summary, repairs)}
+      <details class="numbers">
+        <summary>See the numbers behind this</summary>
+        <p class="note">Every table the coach read, in plain language.
+        Patterns are correlations, not causes. ⚠ means based on few
+        games — a hint, not a verdict.</p>
+        <div class="kpis">
+          <div class="kpi"><div class="label">Games reviewed</div>
+            <div class="value">${fmt(summary.games)}</div>
+            <div class="sub">${o.wins}W / ${o.draws}D / ${o.losses}L — your journey so far</div></div>
+          <div class="kpi"><div class="label">Points scored</div>
+            <div class="value">${o.score_pct.toFixed(1)}</div>
+            <div class="sub">points per 100 games (win = 1, draw = ½) · likely range ${ci(o)}</div></div>
+          <div class="kpi"><div class="label">Better/worse than expected</div>
+            <div class="value ${o.residual_pp >= 0 ? "pos" : "neg"}">${signed(o.residual_pp)}</div>
+            <div class="sub">extra points per 100 games vs what the ratings predicted</div></div>
+          <div class="kpi"><div class="label">Average move accuracy</div>
+            <div class="value">${summary.mean_player_accuracy ?? "—"}</div>
+            <div class="sub">${summary.accuracy_games
+              ? `based on ${fmt(summary.accuracy_games)} games reporting it`
+              : "not reported for these games"}</div></div>
+        </div>
+        <div class="grid2">
+          <article class="card"><h3>🕐 When you play best — and toughest</h3>
+            <p class="note"><b>What this means:</b> extra points per 100
+            games vs what the ratings predicted, by time of day.</p>
+            ${residualChart(s.by_daypart_vs_expected)}
+            ${bucketTable(s.by_daypart_vs_expected, { residual: true })}
+          </article>
+          <article class="card"><h3>Points by hour of day</h3>
+            <p class="note">Hover a bar for how many games it is based
+            on and its likely range. Faded bars are based on few games.</p>
+            ${hourChart(s.by_hour)}
+            ${bucketTable(s.by_weekday)}
+          </article>
+        </div>
+        <div class="grid2">
+          <article class="card"><h3>♟ Openings (based on 20+ games)</h3>
+            ${openingsCard(s.by_opening)}</article>
+          <article class="card"><h3>White, Black, and formats</h3>
+            ${bucketTable(s.by_color)}${bucketTable(s.by_time_class)}
+            <h3 style="margin-top:1rem">Stronger and weaker opponents</h3>
+            ${bucketTable(s.by_opponent_rating)}</article>
+        </div>
+        <div class="grid2">
+          <article class="card"><h3>🔥 Steadiness &amp; sessions</h3>
+            <p class="note"><b>What this means:</b> how you score
+            after a loss, and deep into a sitting.</p>
+            ${bucketTable(s.after_previous)}
+            ${bucketTable(s.by_session_position)}</article>
+          <article class="card"><h3>How games end</h3>
+            ${bucketTable(s.by_termination)}
+            <h3 style="margin-top:1rem">Time of day within each format</h3>
+            ${bucketTable(s.by_daypart_time_class, { residual: true })}</article>
+        </div>
+        ${glossaryCard()}
+      </details>`;
     $("dashboard").classList.remove("hidden");
     $("empty").classList.add("hidden");
+    wireDrills();
+    const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+    document.querySelectorAll("[data-week-action]").forEach((box) => {
+      box.addEventListener("change", () => {
+        let saved = {};
+        try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
+        saved[box.dataset.weekAction] = box.checked;
+        try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* private mode */ }
+        const boxes = [...document.querySelectorAll("[data-week-action]")];
+        $("week-progress").textContent =
+          `${boxes.filter((b) => b.checked).length} of ${boxes.length} done`;
+      });
+    });
   }
 
   const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,24}$/;
@@ -771,7 +1132,7 @@ function render(summary) {
       summary.player = username;
       summary.months = months;
       summary.skipped_count = skipped.length;
-      render(summary);
+      render(summary, games);
       $("dashboard").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (err) {
       $("error").innerHTML =

@@ -120,11 +120,28 @@
   red-shaming; "What this means / What to do" under major sections
 - Presentation only: no metric or number changes; parity intact
 
+## v0.7 — Coach-first live page (shipped)
+- Results hierarchy redesigned around the coach, not the tables:
+  strengths-first coach card, tickable "Your week" checklist
+  (persisted per username in localStorage), opening-repair cards
+  from the player's own losses (plain-language diagnosis, one
+  tailored repair idea per opening family, sample-game links),
+  playable in-page starter drills (8 generic defensive
+  hanging-piece/fork positions, legality-verified), four-week
+  accountability/re-test card
+- All detailed tables + KPI cards + glossary collapsed under
+  "See the numbers behind this" — evidence available, not the
+  first impression; mobile-first card design, larger type
+- Local web app mirrors the hierarchy (summary-only data)
+- No metric changes; JS parity intact. Personalized in-page
+  engine/drills await browser Stockfish WASM
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks
 - Monthly re-test ritual (snapshot diff as the headline)
 
-## Future — browser engine
+## Future — browser engine (next after v0.7)
 - Stockfish WASM in the hosted demo so the public page gets engine +
-  motif analysis without a server (chosen after motifs, Dec 2026)
+  motif analysis and personalized drills from the player's own
+  games without a server (chosen after motifs, Dec 2026)

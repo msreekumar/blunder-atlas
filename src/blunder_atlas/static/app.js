@@ -170,18 +170,14 @@ function openingsCard(rows) {
 function coachCard(summary) {
   const c = coachSummary(summary);
   const strengths = c.strengths.length
-    ? `<h3 class="strengths-h">What's already working</h3><ul>` +
-      c.strengths.map((x) => `<li><b>${esc(x.title)}.</b> ${esc(x.evidence)}</li>`).join("") + "</ul>"
+    ? `<h3 class="strengths-h">What's already working</h3><div class="strength-grid">` +
+      c.strengths.map((x) => `<div class="strength-chip"><b>✓ ${esc(x.title)}</b><span>${esc(x.evidence)}</span></div>`).join("") + "</div>"
     : "";
   const focus = c.focus
-    ? `<h3 class="focus-h">${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p>`
+    ? `<div class="focus-box"><h3>${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p></div>`
     : "";
-  const actions = c.weekly_actions.length
-    ? `<h3>This week</h3><ul>` + c.weekly_actions.map((a) => `<li>${esc(a)}</li>`).join("") + "</ul>"
-    : "";
-  return `<article class="card coach"><h3>💬 From your coach</h3>
-    <p>${esc(c.headline)}</p>${strengths}${focus}${actions}
-    <p class="accountability">${esc(c.accountability)}</p></article>`;
+  return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
+    <h2>${esc(c.headline)}</h2>${strengths}${focus}</article>`;
 }
 
 function glossaryCard() {
@@ -189,6 +185,45 @@ function glossaryCard() {
     <p class="note">Plain words first; the technical name is there if you want it.</p><dl>` +
     GLOSSARY.map(([term, def]) => `<dt><b>${esc(term)}</b></dt><dd>${esc(def)}</dd>`).join("") +
     "</dl></article>";
+}
+
+/* v0.7 coach-first hierarchy (mirror of docs demo; summary-only data,
+   so opening cards use buckets and drills live in the demo/local CLI). */
+function openingRepairCards(summary) {
+  const rows = (summary.sections.by_opening || [])
+    .filter((r) => r.n >= 30 && r.score_pct < 50)
+    .sort((a, b) => a.score_pct - b.score_pct || b.n - a.n).slice(0, 3);
+  if (!rows.length) return `<article class="card"><h2>♟ Opening repairs</h2>
+    <p>No opening with enough games is clearly leaking right now.</p></article>`;
+  const cards = rows.map((r) => `<article class="card repair"><h3>${esc(r.label)}</h3>
+    <p class="repair-score">${r.score_pct.toFixed(1)} points per 100 games</p>
+    <p>Based on ${fmt(r.n)} games (${r.wins}W/${r.draws}D/${r.losses}L).</p>
+    <p><b>One repair idea:</b> review your last five losses in this
+    line, find the first position you didn't understand, and repair
+    that one idea — not a memorized tree.</p></article>`).join("");
+  return `<section><h2 class="section-title">♟ Opening repairs</h2>
+    <div class="repair-grid">${cards}</div></section>`;
+}
+function weekCard(summary) {
+  const c = coachSummary(summary);
+  const actions = [...c.weekly_actions,
+    "Two rounds of defensive drills: before every move, ask what is en prise and what forks exist after my move."].slice(0, 5);
+  const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
+  const items = actions.map((text, i) => `<li><label class="week-item">
+    <input type="checkbox" data-week-action="a${i}" ${saved["a" + i] ? "checked" : ""}>
+    <span><b>${esc(text)}</b></span></label></li>`).join("");
+  const done = actions.filter((_, i) => saved["a" + i]).length;
+  return `<article class="card week"><h2>📅 Your week</h2>
+    <p class="week-progress" id="week-progress">${done} of ${actions.length} done</p>
+    <ul class="week-list">${items}</ul></article>`;
+}
+function accountabilityCard() {
+  const d = new Date(Date.now() + 28 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return `<article class="card accountability-card"><h2>🤝 Our deal</h2>
+    <p>We re-test on ${d} — about four weeks. Come back, re-run your
+    username, and we compare the same measures on fresh games.</p></article>`;
 }
 
 function render(summary) {
@@ -202,6 +237,10 @@ function render(summary) {
         times in ${esc(summary.timezone)}</span>
     </div>
     ${coachCard(summary)}
+    ${weekCard(summary)}
+    ${openingRepairCards(summary)}
+    ${accountabilityCard()}
+    <details class="numbers"><summary>See the numbers behind this</summary>
     <div class="kpis">
       <div class="kpi"><div class="label">Games reviewed</div>
         <div class="value">${fmt(summary.games)}</div>
@@ -254,11 +293,24 @@ function render(summary) {
         ${bucketTable(s.by_daypart_time_class, { residual: true })}</article>
     </div>
     ${glossaryCard()}
+    </details>
     <p class="note" style="color:var(--muted)">Patterns are
     correlations, not causes. ⚠ means based on few games — a hint,
     not a verdict. Full tables are in the CLI report.</p>`;
   $("dashboard").classList.remove("hidden");
   $("empty").classList.add("hidden");
+  const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+  document.querySelectorAll("[data-week-action]").forEach((box) => {
+    box.addEventListener("change", () => {
+      let saved = {};
+      try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
+      saved[box.dataset.weekAction] = box.checked;
+      try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* private mode */ }
+      const boxes = [...document.querySelectorAll("[data-week-action]")];
+      $("week-progress").textContent =
+        `${boxes.filter((b) => b.checked).length} of ${boxes.length} done`;
+    });
+  });
 }
 
 async function analyze(event) {
