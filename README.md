@@ -1,5 +1,7 @@
 # Blunder Atlas
 
+*Your personal chess coach, trained on your own games.*
+
 Analyze your own chess games and find out — honestly — where you're strong,
 what you keep missing, and when you play your worst chess.
 
@@ -21,13 +23,19 @@ metrics core, and stores nothing. The JS port is verified for exact
 parity against the Python report on a real 4,090-game dataset — every
 section identical.
 
-## Status: v0.3.0 (Layer 0 metadata + Layer 1 engine + Layer 2 motifs, local)
+## Status: v0.5.0 (metadata + engine + motifs + drills; hosted demo is Layer 0)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
+- **Drills (v0.5, local)**: puzzles generated from your own classified
+  missed/allowed tactic positions — balanced across motifs and
+  directions, middlegame-weighted, board-first with guess (SAN or UCI),
+  check/reveal, session score, and SM-2-lite spaced repetition kept in
+  a local state file. Allowed-tactic drills train the pre-move check:
+  *what is en prise, and what forks/pins exist after my move?*
 - **Tactic motifs (v0.3, local)**: every mistake/blunder is classified
   in both directions — the tactic you *missed* (engine best move not
   played) and the tactic you *allowed* (opponent's best reply):
@@ -177,6 +185,45 @@ primary counts sum to the candidate count per direction. Best moves
 are stored in the eval cache; pre-v0.3 cache entries are re-evaluated
 once, only for the positions that need a best move.
 
+## Drills (v0.5)
+
+Generate a drill set from your own motif positions, either in the same
+engine run or later from the saved motif JSON:
+
+```bash
+# in one run (implies --motifs):
+blunder-atlas engine --username YourChessComName --months 3 \
+    --time-class rapid --max-games 300 --motifs \
+    --out reports/engine.html --drills reports/drills.html
+# or standalone, no engine needed:
+blunder-atlas drills --from reports/engine.json \
+    --count 20 --out reports/drills.html
+# later sessions: only what's due
+blunder-atlas drills --from reports/engine.json --due-only
+```
+
+Selection is balanced across (direction, motif) buckets weighted
+toward the usual leaks — allowed hanging pieces and forks first, then
+missed tactics — middlegame-weighted, one drill per game/position
+where possible, preferring clear large win%-loss examples. The prompt
+matches the direction: allowed-tactic drills ask for a move that
+doesn't allow the tactic; missed-tactic drills ask you to find the
+shot. Answers are checked in SAN or UCI against the engine best move;
+if a position carries evaluated alternatives, any move within the
+stated win% tolerance (default 5pp) is accepted too — otherwise we
+don't guess that another move was good enough.
+
+The drill page is a single self-contained HTML file (board rendered
+from FEN, flipped for Black, no external assets) that works opened
+from disk. Spaced repetition is SM-2-lite: correct answers grow the
+interval (1 day, 3 days, then interval × ease), wrong answers reset
+to tomorrow and drop the ease. State lives in
+`data/drills-state.json` (gitignored, never leaves your machine); the
+page keeps it in your browser and can export the updated file for the
+CLI's `--due-only`. The hosted Pages demo remains Layer-0 only —
+drills are generated locally from your own games.
+
+
 ## Architecture
 
 ```
@@ -187,11 +234,12 @@ src/blunder_atlas/
   metrics.py   buckets, Wilson CIs, sessions, tilt
   engine.py    Stockfish UCI, eval cache, per-move classification
   motifs.py    Layer-2 tactic-motif classifier (missed vs allowed)
+  drills.py    Layer-3 drills from motif positions + SM-2-lite SRS
   engine_report.py  Layer-1 HTML report
   report.py    self-contained HTML report
   web.py       FastAPI app (optional [web] extra) + JSON API
   static/      dashboard UI (HTML/CSS/JS, no external assets)
-  cli.py       argparse CLI (analyze + serve)
+  cli.py       argparse CLI (analyze + engine + drills + serve)
 ```
 
 ```
@@ -228,12 +276,11 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 ## Roadmap
 
 - **v0.4** — Board viewer for motif examples in the dashboard.
-- **v0.5** — Drills generated from your own missed/allowed tactic
-  positions; spaced repetition by motif; Lichess import.
+- Lichess import.
 
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
 the server-free public demo in v0.1.2, the engine layer in v0.2, and
-the motif classifier in v0.3. The hosted demo is Layer-0 only;
+the motif classifier in v0.3, and drills in v0.5. The hosted demo is Layer-0 only;
 Stockfish WASM in the browser is a possible future step.)
 
 ## License

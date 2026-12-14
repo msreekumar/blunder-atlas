@@ -69,9 +69,23 @@
 - Board viewer for motif examples in the web dashboard
   (the dashboard shipped in v0.1.1, the public demo in v0.1.2)
 
-## v0.5 — Drills
-- Puzzles generated from your own missed/allowed tactic positions
-- Spaced repetition tracked by motif; Lichess import
+## v0.5 — Drills (shipped)
+- Puzzles generated from your own missed/allowed tactic positions:
+  balanced across motif/direction buckets (allowed hanging/fork
+  first), middlegame-weighted, deduplicated by game and position
+- Direction-matched prompts: allowed = find a move that doesn't allow
+  the tactic (the en-prise / fork pre-move check); missed = find the
+  tactic. SAN/UCI answer checking, win% tolerance when evaluated
+  alternatives exist
+- Self-contained HTML drill page (board from FEN, flipped for Black,
+  guess/check/reveal, session score, prev/next, motif explanation)
+- SM-2-lite spaced repetition in local `data/drills-state.json`
+  (gitignored); `--due-only` export; state never leaves the machine
+- CLI: `engine --motifs --drills PATH` or standalone
+  `drills --from <motif-json>`
+- Tagline: "your personal chess coach, trained on your own games"
+  (name stays Blunder Atlas)
+- Still future: Lichess import
 
 ## Future — browser engine
 - Stockfish WASM in the hosted demo so the public page gets engine +

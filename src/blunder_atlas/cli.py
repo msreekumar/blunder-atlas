@@ -60,6 +60,31 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--motif-threshold", type=float, default=10.0,
                    help="win%% loss threshold for motif classification "
                         "(default 10 = mistake and above)")
+    e.add_argument("--drills", metavar="PATH",
+                   help="also write a drill page (implies --motifs), "
+                        "e.g. reports/drills.html")
+    e.add_argument("--drill-count", type=int, default=20,
+                   help="number of drills to generate (default 20)")
+    e.add_argument("--drill-state", default="data/drills-state.json",
+                   help="spaced-repetition state file "
+                        "(default data/drills-state.json)")
+    d = sub.add_parser(
+        "drills",
+        help="generate drills from an existing motif JSON report")
+    d.add_argument("--from", dest="from_json", required=True,
+                   help="engine report JSON with motifs.moves, e.g. "
+                        "reports/engine-motifs-rapid300.json")
+    d.add_argument("--count", type=int, default=20,
+                   help="number of drills to generate (default 20)")
+    d.add_argument("--out", default="reports/drills.html")
+    d.add_argument("--state", default="data/drills-state.json",
+                   help="spaced-repetition state file "
+                        "(default data/drills-state.json)")
+    d.add_argument("--due-only", action="store_true",
+                   help="only drills due today per the state file "
+                        "(new drills count as due)")
+    d.add_argument("--player", help="label for the drill page "
+                                     "(default: player in the JSON)")
     s = sub.add_parser("serve", help="run the local web app (needs [web] extra)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
@@ -122,6 +147,64 @@ def _ingest(args) -> tuple[list[Game], list[str], str | None] | None:
     return unique, skipped, player
 
 
+def _write_drills(moves, count, out_path, state_path, player_label,
+                  due_only=False) -> int:
+    from .drills import (composition, due_drills, load_state,
+                         register_drills, render_drills_html, save_state,
+                         select_drills, verify_drills)
+
+    drills = select_drills(moves, count=count)
+    if not drills:
+        print("error: no classified motif moves to build drills from",
+              file=sys.stderr)
+        return 1
+    state = load_state(state_path)
+    register_drills(state, drills)
+    if due_only:
+        drills = due_drills(state, drills)
+        if not drills:
+            print("no drills due today — nothing written")
+            save_state(state_path, state)
+            return 0
+    try:
+        problems = verify_drills(drills)
+    except ImportError:
+        problems = []  # legality check needs [engine]; page still works
+    for problem in problems:
+        print(f"warning: {problem}", file=sys.stderr)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_drills_html(drills, player_label, state),
+                   encoding="utf-8")
+    save_state(state_path, state)
+    comp = composition(drills)
+    mix = ", ".join(f"{k} {v}" for k, v in
+                    comp["by_direction_motif"].items())
+    print(f"drills: {comp['total']} from {comp['games']} games · {mix}")
+    print(f"drill page: {out}\nsrs state:  {state_path}")
+    return 0
+
+
+def _drills(args) -> int:
+    try:
+        data = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"error: cannot read {args.from_json}: {e}", file=sys.stderr)
+        return 2
+    if isinstance(data, list):
+        moves = data
+    else:
+        moves = (data.get("motifs") or {}).get("moves") or data.get("moves")
+    if not moves:
+        print("error: no motifs.moves in that JSON — run the engine "
+              "command with --motifs first", file=sys.stderr)
+        return 2
+    player = args.player or (data.get("player") if isinstance(data, dict)
+                             else None) or "player"
+    return _write_drills(moves, args.count, args.out, args.state, player,
+                         due_only=args.due_only)
+
+
 def _engine(args) -> int:
     from pathlib import Path as _Path
 
@@ -164,7 +247,7 @@ def _engine(args) -> int:
             progress=lambda i, n, g: print(
                 f"[{i}/{n}] {g.game_id or g.opponent} "
                 f"(cache {cache.hits} hits / {cache.misses} misses)"),
-            motifs=args.motifs,
+            motifs=args.motifs or bool(args.drills),
             motif_threshold_pp=args.motif_threshold,
         )
     finally:
@@ -200,6 +283,10 @@ def _engine(args) -> int:
             if top:
                 print(f"  {direction}: {top}")
     print(f"report: {out}\njson:   {json_path}")
+    if args.drills:
+        return _write_drills(summary["motifs"]["moves"], args.drill_count,
+                             args.drills, args.drill_state,
+                             player or "player")
     return 0
 
 
@@ -209,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
         return _serve(args)
     if args.command == "engine":
         return _engine(args)
+    if args.command == "drills":
+        return _drills(args)
     if args.command != "analyze":
         return 2
     ingested = _ingest(args)
