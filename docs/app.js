@@ -1725,7 +1725,7 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.fillText("MY PIECE PERSONALITY", left, y);
   y += 52;
   ctx.fillStyle = ink;
-  ctx.font = "400 36px system-ui, sans-serif";
+  ctx.font = "400 34px system-ui, sans-serif";
   const glyph = (card) => {
     for (const name of Object.keys(FUN_GLYPHS)) {
       if (card.headline.includes(name)) return FUN_GLYPHS[name];
@@ -1733,12 +1733,12 @@ export function drawShareCard(canvas, archetype, funStats = null,
     return "♟";
   };
   for (const card of (funStats?.cards || []).slice(0, 3)) {
-    for (const text of wrapCanvasText(
-        ctx, `${glyph(card)} ${card.headline}`, width)) {
-      ctx.fillText(text, left, y);
-      y += 46;
+    let text = `${glyph(card)} ${card.headline}`;
+    while (ctx.measureText(text).width > width && text.length > 4) {
+      text = text.slice(0, -2).trimEnd() + "…";
     }
-    y += 8;
+    ctx.fillText(text, left, y);
+    y += 54;
   }
   ctx.fillStyle = muted;
   ctx.font = "400 30px system-ui, sans-serif";
