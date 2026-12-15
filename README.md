@@ -67,7 +67,7 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.8.0 (launch pack: thinking principles + piece-personality fun stats on the live page; hosted demo is Layer 0, engine/drills/space local)
+## Status: v0.8.1 (launch pack: thinking principles + piece-personality fun stats on the live page; hosted demo is Layer 0, engine/drills/space local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)

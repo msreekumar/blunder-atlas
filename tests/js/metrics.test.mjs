@@ -538,3 +538,19 @@ test("computeFunStats: parity fixtures (mate, e.p., castle, promotion)", () => {
   assert.deepEqual(extractSanMoves(SCHOLARS),
     ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]);
 });
+
+test("demo module loads in a browser-like DOM (submit wiring survives)", async () => {
+  const el = () => ({ addEventListener() {}, classList: { add() {}, remove() {} },
+    style: {}, value: "", innerHTML: "", textContent: "",
+    scrollIntoView() {}, querySelectorAll: () => [], querySelector: () => null });
+  globalThis.document = { getElementById: () => el(),
+    querySelectorAll: () => [], querySelector: () => null,
+    createElement: () => el() };
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  try {
+    await import("../../docs/app.js?dom-smoke=1");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.localStorage;
+  }
+});

@@ -1670,7 +1670,7 @@ if (typeof document !== "undefined") {
   const PIECE_GLYPHS = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙",
                          k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
   const savedDrills = loadDrillProgress(localStorage);
-    drillState = savedDrills
+  let drillState = savedDrills
       ? { index: savedDrills.index, score: savedDrills.score,
           answered: Boolean(savedDrills.answered), finished: savedDrills.finished }
       : { index: 0, score: 0, answered: false, finished: false };
@@ -1839,11 +1839,6 @@ if (typeof document !== "undefined") {
     const funStats = options.funStats ||
       (games.length ? computeFunStats(games) : null);
     const period = summary.months ? `last ${summary.months} months` : "all history";
-    const savedDrills = loadDrillProgress(localStorage);
-    drillState = savedDrills
-      ? { index: savedDrills.index, score: savedDrills.score,
-          answered: Boolean(savedDrills.answered), finished: savedDrills.finished }
-      : { index: 0, score: 0, answered: false, finished: false };
     $("dashboard").innerHTML = `
       <div class="dash-head">
         <h2>Welcome back, ${esc(summary.player)}</h2>
