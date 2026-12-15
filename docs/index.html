@@ -15,7 +15,8 @@
     <p class="lede">Enter a Chess.com username. Your coach reviews
     your public games and starts with what's already working — then one
     clear focus, a week of concrete actions, opening repairs from your
-    own losses, and drills you can play right here. The numbers are
+    own losses, drills you can play right here, and a warrior
+    personality card you can share and compare with friends. The numbers are
     underneath when you want them, in plain language.</p>
     <form id="analyze-form" novalidate>
       <div class="field grow">
@@ -61,6 +62,7 @@
 </header>
 
 <main id="main" aria-live="polite">
+  <section id="compare-prompt" class="compare-prompt hidden" role="status"></section>
   <section id="welcome" class="welcome hidden" role="status"></section>
   <section id="status" class="status hidden" role="status">
     <div class="progress-track" aria-hidden="true">
@@ -99,7 +101,7 @@
 </main>
 
 <footer>
-  <p>Blunder Atlas v0.8.2 · your personal chess coach, trained
+  <p>Blunder Atlas v0.9.0 · your personal chess coach, trained
   on your own games · points count win = 1, draw = ½ · ⚠ = based on
   few games, a hint not a verdict ·
   <a href="https://github.com/msreekumar/blunder-atlas">Source on GitHub</a></p>
@@ -116,6 +118,6 @@
       }
     });
   </script>
-  <script type="module" src="app.js?v=0.8.2"></script>
+  <script type="module" src="app.js?v=0.9.0"></script>
 </body>
 </html>

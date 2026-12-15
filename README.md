@@ -22,8 +22,9 @@ Enter any Chess.com username and meet your coach. The page is
 coach-first, not table-first: strengths first, one focus, thinking
 principles chosen from your patterns, a "Your week" checklist you
 can tick off, your piece-personality fun stats (favorite piece, most
-given away, rescue piece, queen adventures, king walks — with a
-copy-to-share summary), opening-repair cards built from your own
+given away, rescue piece, queen adventures, king walks), a warrior
+personality card (archetype + five fighting-style axes, shareable as
+a PNG or text with a compare link for friends), opening-repair cards built from your own
 losses (with sample games), playable starter defensive drills in
 the page, and a four-week re-test deal — with every detailed table
 collapsed under "See the numbers behind this" for when you want
@@ -67,13 +68,29 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.8.2 (launch pack: thinking principles + piece-personality fun stats on the live page; hosted demo is Layer 0, engine/drills/space local)
+## Status: v0.9.0 (warrior archetype + quick-share personality card; hosted demo is Layer 0, engine/drills/space local)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
 
+- **Warrior archetype + share card (v0.9)**: how you fight, named
+  kindly from your own numbers — The Relentless Attacker, The
+  Fortress, The Surgeon, The Comeback Artist, The Night-Owl
+  Warrior, The Endgame Grinder, The Chaos Merchant, The Complete
+  Warrior (still forming under 30 games). Five axes scored 0–100 —
+  Aggression, Resilience, Precision, Patience, Chaos — each citing
+  its evidence with sample sizes; components with too little data
+  drop out rather than guess. Primary archetype plus a "streak of"
+  secondary. On the demo it renders a 1080×1350 canvas PNG card
+  (Web Share where available, download/copy fallbacks) whose text
+  carries a `?vs=username` compare link — friends land on a prompt
+  to run their own username and share back. Python mirrors the
+  rules (`archetype.py`, space page, `blunder-atlas archetype`
+  CLI) and can enrich Resilience/Precision from a local engine
+  snapshot's save/conversion rates, labelled when it does.
+  Rule-based templates, no LLM.
 - **Thinking principles (v0.7.2 local, v0.8 on the demo)**:
   paraphrased thinking habits inspired by GM Igor Smirnov's
   thinking-system approach, chosen from your diagnosis — 1 primary
@@ -391,6 +408,7 @@ src/blunder_atlas/
   plan.py      rule-based coaching-plan generator (number-cited)
   principles.py thinking habits mapped to diagnosis (Smirnov-inspired)
   funstats.py  piece-personality fun stats from PGN board tracking
+  archetype.py warrior archetype axes + share text from verified signals
   coach.py     coach-voice presentation: plain labels, glossary,
                strengths-first summary (words only, never numbers)
   space.py     personal-space dashboard HTML
@@ -400,7 +418,7 @@ src/blunder_atlas/
   web.py       FastAPI app (optional [web] extra) + JSON API
   static/      dashboard UI (HTML/CSS/JS, no external assets)
   cli.py       argparse CLI (analyze + engine + drills + serve +
-               space/plan/progress/export/snapshot/compare)
+               space/plan/progress/export/snapshot/compare/archetype)
 ```
 
 ```
@@ -444,8 +462,9 @@ node --test "tests/js/*.test.mjs"   # JS demo port suite
 (The web dashboard originally planned for v0.4 shipped early in v0.1.1,
 the server-free public demo in v0.1.2, the engine layer in v0.2,
 the motif classifier in v0.3, drills in v0.5, the personal space
-in v0.6, and thinking principles + piece-personality fun stats on
-the demo in v0.8. The hosted demo is Layer-0 only.)
+in v0.6, thinking principles + piece-personality fun stats on
+the demo in v0.8, and the warrior archetype share card in v0.9.
+The hosted demo is Layer-0 only.)
 
 ## Attribution
 

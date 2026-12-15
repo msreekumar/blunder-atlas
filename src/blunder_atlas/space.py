@@ -12,6 +12,7 @@ from datetime import date
 
 from .coach import (coach_summary, metric_label, render_coach_html,
                     render_glossary_html)
+from .archetype import archetype_for_summary, render_archetype_html
 from .funstats import render_fun_stats_html
 from .plan import MOTIF_LABELS
 from .profile import progress_rows
@@ -42,6 +43,16 @@ border-radius:3px}
 .kpi{background:#2b261e;border-radius:8px;padding:.7rem 1rem;min-width:130px}
 .kpi b{font-size:1.35rem;display:block}
 ul{margin:.4rem 0;padding-left:1.2rem}
+.archetype{border-color:#d9a441}
+.archetype-title{font-size:1.8rem;font-weight:800;margin:.2rem 0}
+.axis-row{display:grid;grid-template-columns:118px 1fr 2.4rem;gap:.7rem;
+align-items:center;margin:.55rem 0}
+.axis-label{font-weight:800}.axis-bar{min-width:0;height:16px}
+.axis-evidence{margin:.1rem 0 .55rem 118px;padding-left:.7rem}
+.share-text{white-space:pre-wrap;background:#2b261e;border-radius:8px;
+padding:.9rem 1rem;font-family:inherit}
+@media (max-width:640px){.axis-row{grid-template-columns:96px 1fr 2.2rem}
+.axis-evidence{margin-left:0;padding-left:0}}
 """
 
 def _metric_label(metric: str) -> str:
@@ -58,7 +69,8 @@ def _fmt(value) -> str:
 def render_space_html(profile: dict, games_count: int,
                       ratings: dict, snapshots: list[dict],
                       plan: dict | None, drills: list[dict],
-                      fun_stats: dict | None = None) -> str:
+                      fun_stats: dict | None = None,
+                      archetype: dict | None = None) -> str:
     esc = html.escape
     name = profile["display_name"]
     parts = [
@@ -100,6 +112,15 @@ def render_space_html(profile: dict, games_count: int,
         fun_snaps = [s for s in snapshots if s["kind"] == "funstats"]
         fun_stats = fun_snaps[-1]["payload"] if fun_snaps else None
     parts.append(render_fun_stats_html(fun_stats))
+    if archetype is None and layer0_snaps:
+        # Summary-only fallback (move-length/opening-variety signals
+        # need raw games; the CLI passes the full computation).
+        engine_payload = (engine_snaps_all[-1]["payload"]
+                          if engine_snaps_all else None)
+        archetype = archetype_for_summary(
+            layer0_snaps[-1]["payload"], fun_stats, engine_payload)
+    parts.append(render_archetype_html(
+        archetype, fun_stats, profile.get("display_name")))
 
     # progress
     rows = progress_rows(snapshots)

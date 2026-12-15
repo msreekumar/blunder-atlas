@@ -179,6 +179,23 @@
 - Launch readiness: README/LAUNCH refreshed for LinkedIn traffic;
   profile polish remains a five-minute manual step (see LAUNCH.md)
 
+## v0.9 — Warrior archetype + quick-share card (shipped)
+- Overall fighting personality from verified signals: five axes
+  (Aggression, Resilience, Precision, Patience, Chaos) scored 0–100
+  with cited evidence and sample-size gates; deterministic,
+  identity-positive archetypes (Relentless Attacker, Fortress,
+  Surgeon, Comeback Artist, Night-Owl Warrior, Endgame Grinder,
+  Chaos Merchant, Complete Warrior; still forming under 30 games),
+  primary + "streak of" secondary
+- Shareable personality card on the demo after the fun stats:
+  canvas-rendered 1080×1350 PNG (system fonts/drawn glyphs only),
+  Web Share API with download/copy-text fallbacks, top piece-
+  personality lines, `?vs=username` compare prompt for friends;
+  archetype persists in returning-visitor storage
+- Python parity (`archetype.py`): space page card + share text,
+  `blunder-atlas archetype` CLI; local engine snapshot enriches
+  Resilience/Precision via save/conversion, labelled
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

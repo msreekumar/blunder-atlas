@@ -41,6 +41,16 @@ import {
   selectPrinciples,
   computeFunStats,
   extractSanMoves,
+  computeArchetype,
+  computeAxes,
+  archetypeSignals,
+  archetypeForGames,
+  personalityShareText,
+  comparePromptFromSearch,
+  drawShareCard,
+  wrapCanvasText,
+  SHARE_CARD_WIDTH,
+  SHARE_CARD_HEIGHT,
 } from "../../docs/app.js";
 import { readFileSync } from "node:fs";
 
@@ -553,4 +563,173 @@ test("demo module loads in a browser-like DOM (submit wiring survives)", async (
     delete globalThis.document;
     delete globalThis.localStorage;
   }
+});
+
+/* Warrior archetype (v0.9): same signal fixtures as
+   tests/test_archetype.py — same archetypes, same axis scores. */
+const archSignals = (over = {}) => ({
+  games: 1000, wins: 500, draws: 50, losses: 450,
+  score_pct: 52.5, residual_pp: 0, accuracy: 75, accuracy_games: 500,
+  mate_wins: 100, mate_win_share: 20, mate_losses: 200,
+  mate_loss_share: 44.4, resign_losses: 100, resign_loss_share: 22.2,
+  draw_rate: 5, after_loss_score: 52.5, after_loss_games: 400,
+  after_loss_delta: 0, night_games: 100, timed_games: 1000,
+  night_share: 10, best_daypart: "15:00-19:00",
+  best_daypart_residual: 2, best_daypart_games: 200,
+  avg_moves: 39, move_games: 1000, short_wins: 100,
+  short_win_share: 20, long_games: 400, long_game_share: 40,
+  distinct_openings: 100, named_opening_games: 1000,
+  top_opening_share: 10, effective_openings: 20,
+  gambit_games: 50, gambit_share: 5, fun_games: 1000,
+  queen_out_by_10_pct: 30, queen_avg_first_move: 12,
+  queen_survival_pct: 50, first_capture_avg_move: 6.5,
+  first_capture_player_pct: 50, first_capture_games: 990,
+  promotions: 50, promotions_per_100: 5, king_avg_moves_in_wins: 3,
+  conversion_pct: null, conversion_games: 0, save_pct: null,
+  save_games: 0, engine_enriched: false, ...over,
+});
+const ATTACKER = archSignals({
+  mate_wins: 200, mate_win_share: 40, queen_out_by_10_pct: 65,
+  queen_avg_first_move: 7, queen_survival_pct: 35, short_wins: 225,
+  short_win_share: 45, first_capture_player_pct: 62,
+  first_capture_avg_move: 4.5, avg_moves: 28, long_games: 150,
+  long_game_share: 15, draws: 20, draw_rate: 2, accuracy: 70 });
+const FORTRESS = archSignals({
+  mate_wins: 50, mate_win_share: 10, queen_out_by_10_pct: 15,
+  queen_avg_first_move: 16, queen_survival_pct: 75, short_wins: 50,
+  short_win_share: 10, first_capture_player_pct: 42,
+  first_capture_avg_move: 8, avg_moves: 52, long_games: 650,
+  long_game_share: 65, draws: 180, draw_rate: 18, accuracy: 78,
+  resign_losses: 45, resign_loss_share: 10, mate_losses: 135,
+  mate_loss_share: 30, after_loss_delta: 2, after_loss_score: 54.5 });
+const SURGEON = archSignals({
+  accuracy: 90, residual_pp: 4, conversion_pct: 80,
+  conversion_games: 200, save_pct: 35, save_games: 200,
+  engine_enriched: true, avg_moves: 42 });
+const NIGHT_OWL = archSignals({
+  night_games: 850, night_share: 85, resign_losses: 68,
+  resign_loss_share: 15.1, mate_losses: 285, mate_loss_share: 63.3,
+  after_loss_delta: -0.2, after_loss_score: 52.3 });
+
+test("archetype: attacker/fortress/surgeon/night-owl parity fixtures", () => {
+  const cases = [
+    [ATTACKER, "relentless_attacker", null,
+     { aggression: 90, resilience: 59, precision: 45, patience: 11, chaos: 60 }],
+    [FORTRESS, "fortress", null,
+     { aggression: 16, resilience: 67, precision: 57, patience: 90, chaos: 35 }],
+    [SURGEON, "surgeon", null,
+     { aggression: 41, resilience: 60, precision: 92, patience: 47, chaos: 46 }],
+    [NIGHT_OWL, "night_owl_warrior", "comeback_artist",
+     { aggression: 41, resilience: 74, precision: 52, patience: 44, chaos: 46 }],
+  ];
+  for (const [fixture, primary, secondary, scores] of cases) {
+    const a = computeArchetype(fixture);
+    assert.equal(a.primary.id, primary);
+    assert.equal(a.secondary?.id ?? null, secondary);
+    assert.deepEqual(Object.fromEntries(Object.entries(a.axes)
+      .map(([k, v]) => [k, v.score])), scores);
+    for (const axis of Object.values(a.axes)) {
+      assert.ok(axis.score >= 0 && axis.score <= 100);
+      assert.ok(axis.evidence.length, "every axis cites numbers");
+    }
+  }
+});
+
+test("archetype: small sample forming, missing signals drop out", () => {
+  const small = computeArchetype(archSignals(
+    { games: 20, wins: 10, draws: 1, losses: 9 }));
+  assert.equal(small.primary.id, "warrior_in_formation");
+  assert.equal(small.confidence, "forming");
+  assert.equal(computeArchetype(archSignals({ games: 50 })).confidence,
+               "provisional");
+  const sparse = computeAxes(archSignals({
+    fun_games: 0, queen_out_by_10_pct: null,
+    queen_avg_first_move: null, queen_survival_pct: null,
+    first_capture_avg_move: null, first_capture_player_pct: null,
+    first_capture_games: 0, promotions_per_100: null, avg_moves: null,
+    move_games: 0, short_win_share: null, long_game_share: null,
+    distinct_openings: null, named_opening_games: 0,
+    effective_openings: null, gambit_share: null, accuracy: null,
+    accuracy_games: 0 }));
+  assert.equal(sparse.chaos.score, null);
+  assert.deepEqual(sparse.aggression.components.map((c) => c.id),
+                   ["mate_wins"]);
+});
+
+test("archetype: signals from games + share text + compare prompt", () => {
+  const games = Array.from({ length: 100 }, (_, i) => game({
+    game_id: `g${i}`,
+    result: i < 50 ? "W" : i < 55 ? "D" : "L",
+    opening: i % 10 === 0 ? "Kings Gambit" : `Opening ${i % 7}`,
+    termination: i % 4 === 0 ? "checkmated" : "resigned",
+    move_count: i % 5 === 0 ? 20 : 45, player_accuracy: 80,
+    end_time_ms: Date.UTC(2026, 0, 1, 20) + i * 3600_000,
+  }));
+  const summary = analyzeGames(games);
+  const signals = archetypeSignals(games, summary, null);
+  assert.equal(signals.games, 100);
+  assert.equal(signals.short_wins, 10);
+  assert.equal(signals.long_game_share, 80);
+  assert.equal(signals.gambit_games, 10);
+  assert.equal(signals.distinct_openings, 8);
+  const a = archetypeForGames(games, summary, null);
+  assert.equal(a.confidence, "established");
+  const fun = { cards: [
+    { headline: "Your rook is your favorite piece" },
+    { headline: "Your queen comes to the rescue" }] };
+  const text = personalityShareText(computeArchetype(NIGHT_OWL), fun, "Hero");
+  assert.match(text, /The Night-Owl Warrior \(with a streak of The Comeback Artist\)/);
+  assert.match(text, /♜ Your rook is your favorite piece/);
+  assert.match(text, /Compare yours/);
+  assert.match(text, /\?vs=Hero/);
+  assert.equal(comparePromptFromSearch("?vs=Hero"), "Hero");
+  assert.equal(comparePromptFromSearch("?vs=<script>"), null);
+  assert.equal(comparePromptFromSearch(""), null);
+});
+
+test("share card: canvas draws at portrait size, text wraps", () => {
+  const calls = [];
+  const ctx = {
+    fillStyle: "", strokeStyle: "", lineWidth: 1, font: "",
+    textAlign: "left",
+    fillRect: (...a) => calls.push(["fillRect", ...a]),
+    strokeRect: (...a) => calls.push(["strokeRect", ...a]),
+    fillText: (text, x, y) => calls.push(["fillText", text, x, y]),
+    measureText: (text) => ({ width: text.length * 18 }),
+    beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+    rect() {}, roundRect() {}, fill() {},
+  };
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const fun = { cards: [
+    { headline: "Your rook is your favorite piece" },
+    { headline: "Your knight is the piece you give away most" },
+    { headline: "Your queen comes to the rescue" }] };
+  drawShareCard(canvas, computeArchetype(NIGHT_OWL), fun, "Hero");
+  assert.equal(canvas.width, SHARE_CARD_WIDTH);
+  assert.equal(canvas.height, SHARE_CARD_HEIGHT);
+  assert.equal(SHARE_CARD_WIDTH, 1080);
+  assert.equal(SHARE_CARD_HEIGHT, 1350);
+  const texts = calls.filter(([k]) => k === "fillText").map(([, t]) => t);
+  assert.ok(texts.some((t) => t.includes("Night-Owl")));
+  assert.ok(texts.some((t) => t.includes("?vs=Hero")));
+  assert.ok(texts.some((t) => t === "Aggression"));
+  assert.deepEqual(wrapCanvasText(ctx, "one two three four", 130),
+                   ["one two", "three", "four"]);
+});
+
+test("archetype persists in returning-visitor storage", () => {
+  const storage = fakeStorage();
+  const archetype = computeArchetype(NIGHT_OWL);
+  const summary = analyzeGames([game(), game({ result: "L" })]);
+  summary.player = "Hero";
+  const saved = saveAnalysis(storage, {
+    username: "Hero", months: 12, tz: "America/Los_Angeles",
+    savedAt: new Date().toISOString(), games: summary.games,
+    summary, repairs: [], principles: null, funStats: null,
+    archetype, coach: {}, plan: null,
+  });
+  assert.equal(saved.ok, true);
+  const restored = latestAnalysis(storage);
+  assert.equal(restored.archetype.primary.id, "night_owl_warrior");
+  assert.equal(restored.archetype.axes.resilience.score, 74);
 });

@@ -1,11 +1,12 @@
-# Launch checklist — v0.8, LinkedIn traffic
+# Launch checklist — v0.9, LinkedIn traffic
 
 Blunder Atlas is public and the demo is live:
 <https://msreekumar.github.io/blunder-atlas/> is the link for
-LinkedIn, and this repo is the code behind it. v0.8 is the MVP
-launch point: coach-first page, thinking principles, piece-
-personality fun stats, opening repairs, starter drills, returning-
-visitor storage. Fine-tuning continues after launch; browser
+LinkedIn, and this repo is the code behind it. v0.8 was the MVP
+launch point and v0.9 adds the shareable warrior-personality card
+on top: coach-first page, thinking principles, piece-personality
+fun stats, archetype share card with compare link, opening
+repairs, starter drills, returning-visitor storage. Fine-tuning continues after launch; browser
 Stockfish, accounts/sync, and demo Lichess/comparison are
 explicitly *not* launch blockers — they are the follow-up posts.
 
@@ -52,6 +53,9 @@ deliberate click by Manu.
       welcome-back restore, checklist and drill progress intact.
 - [ ] Copy the piece-personality share text and paste it somewhere
       to confirm it reads well.
+- [ ] Share the warrior card (PNG + text) to a friend; open the
+      `?vs=` compare link in a private tab and confirm the compare
+      prompt shows.
 - [ ] Screenshot the coach card + piece personality on the phone;
       replace/extend the README SVG previews with real PNGs
       (manual upload — the connector cannot push binaries).
@@ -64,9 +68,10 @@ deliberate click by Manu.
 - [ ] Post the draft below (edit freely), attach the phone
       screenshot, pin the post.
 - [ ] First comment: link the repo and invite people to share
-      their piece personality / allow-vs-miss leak.
+      their warrior personality card / piece personality /
+      allow-vs-miss leak.
 
-### Draft launch post (v0.8, verified numbers only)
+### Draft launch post (v0.9, verified numbers only)
 
 > I built a personal chess coach trained on my own games — because
 > generic puzzles weren't fixing the mistakes I actually make.
@@ -111,7 +116,12 @@ deliberate click by Manu.
 > https://msreekumar.github.io/blunder-atlas/
 > Code: https://github.com/msreekumar/blunder-atlas
 >
-> Curious what other people find — especially your piece
+> It even names how I fight: I'm The Night-Owl Warrior with a
+> streak of The Comeback Artist (79% of my games end between 11pm
+> and 6am; only 18% of my losses end in resignation). Share yours
+> back — the card has a compare link.
+>
+> Curious what other people find — especially your warrior
 > personality, and whether your leak is allowing tactics or
 > missing them. Mine was not the one I expected.
 >
@@ -122,7 +132,8 @@ opponent strength/format, not proven causal; engine/motif numbers
 are a 300-game rapid subset and motif labels are heuristics
 (43.2% of 1,015 mistake+ candidates classified); the 2–6am score
 drop is *not* explained by blunder rate in that subset. Hosted
-demo is Layer-0 + principles + fun stats + starter drills;
+demo is Layer-0 + principles + fun stats + archetype card +
+starter drills;
 engine/personalized drills/personal space run locally — don't
 imply the live page does engine analysis. Thinking principles are
 paraphrased, inspired by GM Igor Smirnov's approach — not course

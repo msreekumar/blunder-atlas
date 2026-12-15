@@ -1170,6 +1170,588 @@ export function funShareText(stats) {
   ].join("\n");
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Warrior archetype (v0.9): how you fight, from verified signals.   */
+/* Mirror of src/blunder_atlas/archetype.py Layer-0 + fun-stats      */
+/* rules (the demo has no engine snapshot; locally, conversion/save  */
+/* can enrich Precision/Resilience and are labelled there). Five     */
+/* axes 0-100, every axis citing its numbers; components with too    */
+/* little evidence drop out and weights renormalise. Under 30 games  */
+/* the archetype is still forming; 30-99 provisional; 100+           */
+/* established. Names are identity-positive — no insult labels.      */
+/* ------------------------------------------------------------------ */
+export const SITE_URL = "https://msreekumar.github.io/blunder-atlas/";
+export const ARCHETYPE_MIN_FORMING = 30;
+export const ARCHETYPE_MIN_ESTABLISHED = 100;
+export const AXIS_LABELS = {
+  aggression: "Aggression", resilience: "Resilience",
+  precision: "Precision", patience: "Patience", chaos: "Chaos",
+};
+export const ARCHETYPES = {
+  relentless_attacker: { title: "The Relentless Attacker", glyph: "⚔️",
+    tagline: "You don't wait for the position to come to you — you go and take it." },
+  fortress: { title: "The Fortress", glyph: "🏰",
+    tagline: "Hard to break, patient under pressure, and still standing when the dust settles." },
+  surgeon: { title: "The Surgeon", glyph: "🎯",
+    tagline: "Precise, economical, and ruthless about turning small edges into full points." },
+  comeback_artist: { title: "The Comeback Artist", glyph: "🔥",
+    tagline: "You make opponents earn every point — losing positions are where you get dangerous." },
+  night_owl_warrior: { title: "The Night-Owl Warrior", glyph: "🦉",
+    tagline: "Your battles happen after dark, and you keep showing up for them." },
+  endgame_grinder: { title: "The Endgame Grinder", glyph: "♟️",
+    tagline: "Long games are your home turf — you squeeze until something gives." },
+  chaos_merchant: { title: "The Chaos Merchant", glyph: "🌀",
+    tagline: "Varied openings, early adventures, positions nobody has a script for — including you, and that's the point." },
+  complete_warrior: { title: "The Complete Warrior", glyph: "🛡️",
+    tagline: "No single weapon defines you — you fight the position in front of you." },
+  warrior_in_formation: { title: "The Warrior in Formation", glyph: "🌱",
+    tagline: "Your fighting style is still forming — a few more battles and it will name itself." },
+};
+const archFmt = (n) => Number(n || 0).toLocaleString("en-US");
+const archPct = (n, d) => (d ? round1((100 * n) / d) : null);
+const archScale = (value, low, high) => value == null ? null
+  : Math.max(0, Math.min(100, (100 * (value - low)) / (high - low)));
+function archRound(value) { // half-to-even, like Python round()
+  const floor = Math.floor(value), diff = value - floor;
+  if (diff > 0.5 + 1e-9) return floor + 1;
+  if (diff < 0.5 - 1e-9) return floor;
+  return floor % 2 === 0 ? floor : floor + 1;
+}
+
+function archetypeFunSignals(funStats) {
+  const fun = funStats || {};
+  const queen = fun.queen || {}, first = fun.first_capture || {},
+        king = fun.king || {};
+  const parsed = fun.games_parsed || 0;
+  return {
+    fun_games: parsed,
+    queen_out_by_10_pct: queen.out_by_move_10_pct ?? null,
+    queen_avg_first_move: queen.avg_first_move ?? null,
+    queen_survival_pct: queen.survival_pct ?? null,
+    first_capture_avg_move: first.avg_move ?? null,
+    first_capture_player_pct: first.player_first_pct ?? null,
+    first_capture_games: first.games || 0,
+    promotions: fun.promotions || 0,
+    promotions_per_100: archPct(fun.promotions || 0, parsed),
+    king_avg_moves_in_wins: king.avg_moves_in_wins ?? null,
+  };
+}
+function archetypeSummarySignals(summary) {
+  const sections = summary?.sections || {};
+  const overall = (sections.overall || [])[0] || {};
+  const games = overall.n || summary?.games || 0;
+  const wins = overall.wins || 0, draws = overall.draws || 0,
+        losses = overall.losses || 0;
+  const term = Object.fromEntries(
+    (sections.by_termination || []).map((r) => [r.label, r]));
+  const mate = term.checkmated || {}, resigned = term.resigned || {};
+  const afterLoss = (sections.after_previous || [])
+    .find((r) => r.label === "after a L") || null;
+  const dayparts = sections.by_daypart_vs_expected || [];
+  const timed = dayparts.reduce((a, r) => a + (r.n || 0), 0);
+  const night = dayparts
+    .filter((r) => ["23:00-02:00", "02:00-06:00"].includes(r.label))
+    .reduce((a, r) => a + (r.n || 0), 0);
+  let best = null;
+  for (const row of dayparts) {
+    if ((row.n || 0) >= 100 && row.residual_pp != null &&
+        (!best || row.residual_pp > best.residual_pp)) best = row;
+  }
+  return {
+    games, wins, draws, losses,
+    score_pct: overall.score_pct ?? null,
+    residual_pp: overall.residual_pp ?? null,
+    accuracy: summary?.mean_player_accuracy ?? null,
+    accuracy_games: summary?.accuracy_games || 0,
+    mate_wins: mate.wins || 0,
+    mate_win_share: archPct(mate.wins || 0, wins),
+    mate_losses: mate.losses || 0,
+    mate_loss_share: archPct(mate.losses || 0, losses),
+    resign_losses: resigned.losses || 0,
+    resign_loss_share: archPct(resigned.losses || 0, losses),
+    draw_rate: archPct(draws, games),
+    after_loss_score: afterLoss?.score_pct ?? null,
+    after_loss_games: afterLoss?.n || 0,
+    after_loss_delta: afterLoss && overall.score_pct != null
+      ? round1(afterLoss.score_pct - overall.score_pct) : null,
+    night_games: night, timed_games: timed,
+    night_share: archPct(night, timed),
+    best_daypart: best?.label ?? null,
+    best_daypart_residual: best?.residual_pp ?? null,
+    best_daypart_games: best?.n || 0,
+  };
+}
+export function archetypeSignalsFromSummary(summary, funStats = null) {
+  return {
+    ...archetypeSummarySignals(summary),
+    avg_moves: null, move_games: 0, short_wins: 0,
+    short_win_share: null, long_games: 0, long_game_share: null,
+    distinct_openings: null, named_opening_games: 0,
+    top_opening_share: null, effective_openings: null,
+    gambit_games: 0, gambit_share: null,
+    ...archetypeFunSignals(funStats),
+    conversion_pct: null, conversion_games: 0,
+    save_pct: null, save_games: 0, engine_enriched: false,
+  };
+}
+export function archetypeSignals(games, summary, funStats = null) {
+  const signals = archetypeSignalsFromSummary(summary, funStats);
+  const list = games || [];
+  const moveCounts = list.map((g) => g.move_count).filter(Boolean);
+  const winMoves = list.filter((g) => g.result === "W")
+    .map((g) => g.move_count).filter(Boolean);
+  const shortWins = winMoves.filter((m) => m <= 25).length;
+  const longGames = moveCounts.filter((m) => m >= 40).length;
+  const openings = new Map();
+  for (const g of list) {
+    if (g.opening) openings.set(g.opening, (openings.get(g.opening) || 0) + 1);
+  }
+  const named = [...openings.values()].reduce((a, n) => a + n, 0);
+  let effective = null;
+  if (named) {
+    const herfindahl = [...openings.values()]
+      .reduce((a, n) => a + (n / named) ** 2, 0);
+    effective = herfindahl ? round1(1 / herfindahl) : null;
+  }
+  const gambitGames = [...openings.entries()]
+    .filter(([name]) => name.toLowerCase().includes("gambit"))
+    .reduce((a, [, n]) => a + n, 0);
+  return {
+    ...signals,
+    avg_moves: moveCounts.length
+      ? round1(moveCounts.reduce((a, m) => a + m, 0) / moveCounts.length)
+      : null,
+    move_games: moveCounts.length,
+    short_wins: shortWins,
+    short_win_share: archPct(shortWins, winMoves.length),
+    long_games: longGames,
+    long_game_share: archPct(longGames, moveCounts.length),
+    distinct_openings: named ? openings.size : null,
+    named_opening_games: named,
+    top_opening_share: named
+      ? archPct(Math.max(...openings.values()), named) : null,
+    effective_openings: effective,
+    gambit_games: gambitGames,
+    gambit_share: archPct(gambitGames, named),
+  };
+}
+
+function archComponent(id, label, value, low, high, weight, display,
+                       gate = true) {
+  if (value == null || !gate) return null;
+  return { id, label, value, score: archRound(archScale(value, low, high)),
+           weight, display };
+}
+function archAxis(id, components) {
+  const live = components.filter(Boolean);
+  if (!live.length) {
+    return { id, label: AXIS_LABELS[id], score: null,
+             components: [], evidence: [] };
+  }
+  const totalWeight = live.reduce((a, c) => a + c.weight, 0);
+  return { id, label: AXIS_LABELS[id],
+    score: archRound(live.reduce((a, c) => a + c.score * c.weight, 0)
+                     / totalWeight),
+    components: live, evidence: live.map((c) => c.display) };
+}
+export function computeAxes(s) {
+  const games = s.games || 0, wins = s.wins || 0, losses = s.losses || 0;
+  const funOk = (s.fun_games || 0) >= ARCHETYPE_MIN_FORMING;
+  const axes = {};
+  axes.aggression = archAxis("aggression", [
+    archComponent("mate_wins", "Wins by checkmate", s.mate_win_share,
+      5, 45, 30,
+      `${s.mate_win_share}% of wins end in checkmate (${archFmt(s.mate_wins)} of ${archFmt(wins)} wins)`,
+      wins >= 20),
+    archComponent("queen_early", "Queen out early",
+      s.queen_out_by_10_pct, 5, 70, 20,
+      `queen out by move 10 in ${s.queen_out_by_10_pct}% of games (based on ${archFmt(s.fun_games)} games)`,
+      funOk),
+    archComponent("short_wins", "Short wins", s.short_win_share,
+      5, 50, 25,
+      `${s.short_win_share}% of wins finish by move 25 (${archFmt(s.short_wins)} wins)`,
+      wins >= 20 && (s.move_games || 0) >= 30),
+    archComponent("first_capture", "First capture",
+      s.first_capture_player_pct, 35, 65, 15,
+      `you make the first capture ${s.first_capture_player_pct}% of the time (based on ${archFmt(s.first_capture_games)} games)`,
+      funOk && (s.first_capture_games || 0) >= 30),
+    archComponent("early_contact", "Early contact",
+      s.first_capture_avg_move, 10, 4, 10,
+      `first capture lands around move ${s.first_capture_avg_move} on average`,
+      funOk && (s.first_capture_games || 0) >= 30),
+  ]);
+  const nonResign = s.resign_loss_share == null
+    ? null : round1(100 - s.resign_loss_share);
+  axes.resilience = archAxis("resilience", [
+    archComponent("never_resign", "Fights to the end", nonResign,
+      50, 95, 30,
+      `only ${s.resign_loss_share}% of losses end in resignation (${archFmt(s.resign_losses)} of ${archFmt(losses)} losses) — opponents have to finish the job`,
+      losses >= 20),
+    archComponent("mate_losses", "Games go the distance",
+      s.mate_loss_share, 20, 75, 20,
+      `${s.mate_loss_share}% of losses end in checkmate (${archFmt(s.mate_losses)} of ${archFmt(losses)}) — you stay in the fight`,
+      losses >= 20),
+    archComponent("after_loss", "Steadiness after a loss",
+      s.after_loss_delta, -10, 5, 25,
+      `after a loss you score ${s.after_loss_score} points per 100 games vs ${s.score_pct} overall (based on ${archFmt(s.after_loss_games)} games)`,
+      (s.after_loss_games || 0) >= 30),
+    archComponent("save_rate", "Engine save rate", s.save_pct,
+      10, 50, 25,
+      `engine-checked: ${s.save_pct} points per 100 clearly-losing games (based on ${archFmt(s.save_games)} games)`,
+      (s.save_games || 0) >= 30),
+  ]);
+  axes.precision = archAxis("precision", [
+    archComponent("accuracy", "Move accuracy", s.accuracy, 55, 92, 45,
+      `average accuracy ${s.accuracy} (based on ${archFmt(s.accuracy_games)} games reporting it)`,
+      (s.accuracy_games || 0) >= 30),
+    archComponent("vs_expected", "Outscoring your rating",
+      s.residual_pp, -5, 5, 30,
+      s.residual_pp == null ? ""
+        : `${s.residual_pp > 0 ? "+" : ""}${s.residual_pp} points per 100 games vs what the ratings predicted (based on ${archFmt(games)} games)`,
+      games >= 30),
+    archComponent("conversion", "Engine conversion", s.conversion_pct,
+      40, 85, 25,
+      `engine-checked: ${s.conversion_pct} points per 100 clearly-winning games (based on ${archFmt(s.conversion_games)} games)`,
+      (s.conversion_games || 0) >= 30),
+  ]);
+  axes.patience = archAxis("patience", [
+    archComponent("avg_moves", "Game length", s.avg_moves, 25, 55, 30,
+      `games last ${s.avg_moves} moves on average (based on ${archFmt(s.move_games)} games)`,
+      (s.move_games || 0) >= 30),
+    archComponent("long_games", "Long games", s.long_game_share,
+      10, 70, 25,
+      `${s.long_game_share}% of games reach move 40 (${archFmt(s.long_games)} games)`,
+      (s.move_games || 0) >= 30),
+    archComponent("draws", "Draws held", s.draw_rate, 0, 20, 20,
+      `${s.draw_rate}% of games are draws (${archFmt(s.draws)} of ${archFmt(games)})`,
+      games >= 30),
+    archComponent("queen_late", "Queen waits her moment",
+      s.queen_avg_first_move, 6, 18, 15,
+      `queen first moves around move ${s.queen_avg_first_move} on average`,
+      funOk),
+    archComponent("queen_survival", "Queen survives",
+      s.queen_survival_pct, 20, 80, 10,
+      `original queen still standing at the end in ${s.queen_survival_pct}% of games`,
+      funOk),
+  ]);
+  const effective = s.effective_openings;
+  let variety = effective
+    ? round1((100 * Math.log(Math.max(effective, 1) / 3)) / Math.log(40 / 3))
+    : null;
+  if (variety != null) variety = Math.max(0, Math.min(100, variety));
+  const queenGone = s.queen_survival_pct == null
+    ? null : round1(100 - s.queen_survival_pct);
+  axes.chaos = archAxis("chaos", [
+    archComponent("opening_variety", "Opening variety", variety,
+      0, 100, 30,
+      `${archFmt(s.distinct_openings)} different openings across ${archFmt(s.named_opening_games)} games (about ${effective} effective openings; your most played is ${s.top_opening_share}% of games)`,
+      (s.named_opening_games || 0) >= 30),
+    archComponent("gambits", "Gambit appetite", s.gambit_share, 0, 25, 20,
+      `${s.gambit_share}% of named-opening games are gambits (${archFmt(s.gambit_games)} games)`,
+      (s.named_opening_games || 0) >= 30),
+    archComponent("queen_adventures", "Queen adventures",
+      s.queen_out_by_10_pct, 5, 70, 20,
+      `queen out by move 10 in ${s.queen_out_by_10_pct}% of games`, funOk),
+    archComponent("queen_risk", "Queen lives dangerously", queenGone,
+      20, 80, 15,
+      `queen is gone by the end in ${queenGone}% of games`, funOk),
+    archComponent("promotions", "Pawn heroes", s.promotions_per_100,
+      0, 15, 15,
+      `${archFmt(s.promotions)} promotions (${s.promotions_per_100} per 100 games)`,
+      funOk),
+  ]);
+  return axes;
+}
+
+function archetypeDescription(id, s, axes) {
+  const games = archFmt(s.games);
+  switch (id) {
+    case "relentless_attacker":
+      return `${s.mate_win_share}% of your wins end in checkmate and your queen is out by move 10 in ${s.queen_out_by_10_pct}% of games, based on ${games} games — you create the problems.`;
+    case "fortress":
+      return `Games against you last ${s.avg_moves} moves on average and ${s.long_game_share}% reach move 40, based on ${games} games — breaking you takes work.`;
+    case "surgeon": {
+      const bits = [];
+      if (s.accuracy != null) bits.push(`average accuracy ${s.accuracy} over ${archFmt(s.accuracy_games)} games`);
+      if (s.conversion_pct != null) bits.push(`${s.conversion_pct} points per 100 clearly-winning games (engine-checked)`);
+      return `Precision is the signature: ${bits.join("; ")}, based on ${games} games.`;
+    }
+    case "comeback_artist": {
+      const bits = [`only ${s.resign_loss_share}% of your losses end in resignation`];
+      if (s.save_pct != null) bits.push(`you still score ${s.save_pct} points per 100 clearly-losing games (engine-checked, based on ${archFmt(s.save_games)} games)`);
+      else if (s.after_loss_score != null) bits.push(`after a loss you score ${s.after_loss_score} points per 100 games`);
+      return `${bits.join("; ")}, based on ${games} games.`;
+    }
+    case "night_owl_warrior":
+      return `${s.night_share}% of your timed games end between 11pm and 6am (${archFmt(s.night_games)} of ${archFmt(s.timed_games)}), and your resilience scores ${axes.resilience.score} — the night shift suits your fight.`;
+    case "endgame_grinder":
+      return `${s.long_game_share}% of your games reach move 40 and ${archFmt(s.promotions)} of your pawns promoted, based on ${games} games — you win the long argument.`;
+    case "chaos_merchant":
+      return `${archFmt(s.distinct_openings)} different openings and gambits in ${s.gambit_share}% of named-opening games, based on ${games} games — predictable is not on the menu.`;
+    case "warrior_in_formation":
+      return `Based on ${games} games so far. Around ${ARCHETYPE_MIN_FORMING} games a provisional archetype appears; ${ARCHETYPE_MIN_ESTABLISHED}+ makes it established.`;
+    default: {
+      const ranked = Object.values(axes)
+        .filter((a) => a.score != null).sort((a, b) => b.score - a.score);
+      const top = ranked.slice(0, 2)
+        .map((a) => `${a.label} ${a.score}`).join(" and ");
+      return `Your strongest axes are ${top}, based on ${games} games — balanced, adaptable, hard to prepare for.`;
+    }
+  }
+}
+
+export function computeArchetype(signals) {
+  const s = signals;
+  const axes = computeAxes(s);
+  const score = Object.fromEntries(Object.entries(axes)
+    .map(([k, v]) => [k, v.score ?? 0]));
+  const games = s.games || 0;
+  const confidence = games < ARCHETYPE_MIN_FORMING ? "forming"
+    : games < ARCHETYPE_MIN_ESTABLISHED ? "provisional" : "established";
+  const longComponent = axes.patience.components
+    .find((c) => c.id === "long_games")?.score ?? score.patience;
+  const candidates = [];
+  if (score.aggression >= 60) {
+    candidates.push([score.aggression, "relentless_attacker"]);
+  }
+  if (score.patience >= 58 &&
+      0.55 * score.patience + 0.45 * score.resilience >= 62) {
+    candidates.push([round1(0.55 * score.patience
+                            + 0.45 * score.resilience), "fortress"]);
+  }
+  if (score.precision >= 65) candidates.push([score.precision, "surgeon"]);
+  if (score.resilience >= 68) {
+    candidates.push([score.resilience, "comeback_artist"]);
+  }
+  if ((s.night_share || 0) >= 55 && (s.timed_games || 0) >= 30) {
+    candidates.push([round1(0.85 * s.night_share
+                            + 0.15 * score.resilience),
+                     "night_owl_warrior"]);
+  }
+  if (0.6 * score.patience + 0.4 * longComponent >= 62 &&
+      (s.long_game_share || 0) >= 40 &&
+      (s.promotions_per_100 || 0) >= 6.5) {
+    candidates.push([round1(0.6 * score.patience
+                            + 0.4 * longComponent), "endgame_grinder"]);
+  }
+  if (score.chaos >= 63) candidates.push([score.chaos, "chaos_merchant"]);
+  const order = Object.keys(ARCHETYPES);
+  candidates.sort((a, b) => b[0] - a[0]
+    || order.indexOf(a[1]) - order.indexOf(b[1]));
+
+  let primaryId, secondary = null;
+  if (confidence === "forming") {
+    primaryId = "warrior_in_formation";
+  } else if (candidates.length) {
+    primaryId = candidates[0][1];
+    const next = candidates.slice(1).find(([strength]) => strength >= 58);
+    if (next) {
+      secondary = { id: next[1], ...ARCHETYPES[next[1]],
+                    strength: next[0],
+                    description: archetypeDescription(next[1], s, axes) };
+    }
+  } else {
+    primaryId = "complete_warrior";
+  }
+  return {
+    primary: { id: primaryId, ...ARCHETYPES[primaryId],
+      strength: candidates.length && confidence !== "forming"
+        ? candidates[0][0] : null,
+      description: archetypeDescription(primaryId, s, axes) },
+    secondary, axes, signals: s, games, confidence,
+    engine_enriched: Boolean(s.engine_enriched),
+    basis: "Layer-0 patterns + piece personality"
+      + (s.engine_enriched
+         ? " + engine conversion/save (local snapshot)" : ""),
+  };
+}
+export function archetypeForGames(games, summary, funStats = null) {
+  return computeArchetype(archetypeSignals(games, summary, funStats));
+}
+export function archetypeForSummary(summary, funStats = null) {
+  return computeArchetype(
+    archetypeSignalsFromSummary(summary, funStats));
+}
+
+export function personalityShareText(archetype, funStats = null,
+                                     username = null) {
+  const primary = archetype.primary;
+  const secondary = archetype.secondary;
+  let title = primary.title;
+  if (secondary) title += ` (with a streak of ${secondary.title})`;
+  const lines = [`${primary.glyph} I'm ${title} — based on ${archFmt(archetype.games)} games.`];
+  const axisBits = Object.keys(AXIS_LABELS)
+    .filter((k) => archetype.axes?.[k]?.score != null)
+    .map((k) => `${AXIS_LABELS[k]} ${archetype.axes[k].score}`);
+  if (axisBits.length) lines.push(`⚔️ ${axisBits.join(" · ")}`);
+  const glyph = (card) => {
+    for (const name of Object.keys(FUN_GLYPHS)) {
+      if (card.headline.includes(name)) return FUN_GLYPHS[name];
+    }
+    return "♟";
+  };
+  lines.push(...(funStats?.cards || []).slice(0, 3)
+    .map((c) => `${glyph(c)} ${c.headline}`));
+  const link = SITE_URL + (username ? `?vs=${encodeURIComponent(username)}` : "");
+  lines.push(`Compare yours — what's your warrior personality? ${link}`);
+  lines.push("Blunder Atlas — your personal chess coach, trained on your own games.");
+  return lines.join("\n");
+}
+export function comparePromptFromSearch(search) {
+  try {
+    const vs = new URLSearchParams(search || "").get("vs");
+    return vs && /^[A-Za-z0-9][A-Za-z0-9_-]{2,24}$/.test(vs) ? vs : null;
+  } catch { return null; }
+}
+
+/* Share-card canvas (1080x1350 portrait: phone + social friendly).
+   System fonts and drawn shapes/glyphs only — no external assets. */
+export const SHARE_CARD_WIDTH = 1080;
+export const SHARE_CARD_HEIGHT = 1350;
+export function wrapCanvasText(ctx, text, maxWidth) {
+  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const trial = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(trial).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else line = trial;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+export function drawShareCard(canvas, archetype, funStats = null,
+                              username = null) {
+  const ctx = canvas.getContext("2d");
+  const W = SHARE_CARD_WIDTH, H = SHARE_CARD_HEIGHT;
+  canvas.width = W;
+  canvas.height = H;
+  const ink = "#f2ead9", muted = "#c9b995", accent = "#d9a441",
+        green = "#9fd07a", panel = "#282118", line = "#4a3d28";
+  ctx.fillStyle = "#171310";
+  ctx.fillRect(0, 0, W, H);
+  // Checkerboard band, drawn.
+  const sq = 54;
+  for (let r = 0; r < 2; r++) {
+    for (let f = 0; f < W / sq; f++) {
+      ctx.fillStyle = (f + r) % 2 ? "#241c12" : "#1d1710";
+      ctx.fillRect(f * sq, r * sq, sq, sq);
+      ctx.fillRect(f * sq, H - (r + 1) * sq, sq, sq);
+    }
+  }
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 36, W - 72, H - 72);
+  const left = 84, width = W - left * 2;
+  let y = 150;
+  ctx.textAlign = "left";
+  ctx.fillStyle = accent;
+  ctx.font = "700 34px system-ui, sans-serif";
+  ctx.fillText("♞ BLUNDER ATLAS · WARRIOR PERSONALITY", left, y);
+  y += 92;
+  ctx.fillStyle = ink;
+  ctx.font = "800 44px system-ui, sans-serif";
+  ctx.fillText(username ? `@${username}` : "My chess personality",
+               left, y);
+  y += 30;
+  ctx.fillStyle = muted;
+  ctx.font = "400 32px system-ui, sans-serif";
+  ctx.fillText(`based on ${archFmt(archetype.games)} games`, left, y + 34);
+  y += 118;
+  ctx.font = "96px system-ui, sans-serif";
+  ctx.fillText(archetype.primary.glyph, left, y + 84);
+  ctx.fillStyle = ink;
+  ctx.font = "800 66px system-ui, sans-serif";
+  const titleLines = wrapCanvasText(
+    ctx, archetype.primary.title, width - 140);
+  titleLines.forEach((text, i) => {
+    ctx.fillText(text, left + 140, y + 44 + i * 74);
+  });
+  y += Math.max(120, titleLines.length * 74 + 30);
+  if (archetype.secondary) {
+    ctx.fillStyle = green;
+    ctx.font = "700 36px system-ui, sans-serif";
+    ctx.fillText(`with a streak of ${archetype.secondary.title}`,
+                 left, y);
+    y += 52;
+  }
+  ctx.fillStyle = muted;
+  ctx.font = "400 34px system-ui, sans-serif";
+  for (const text of wrapCanvasText(
+      ctx, archetype.primary.tagline, width)) {
+    ctx.fillText(text, left, y);
+    y += 44;
+  }
+  y += 26;
+  // Axis bars.
+  for (const axisId of Object.keys(AXIS_LABELS)) {
+    const axis = archetype.axes?.[axisId];
+    if (!axis || axis.score == null) continue;
+    ctx.fillStyle = ink;
+    ctx.font = "700 32px system-ui, sans-serif";
+    ctx.fillText(axis.label, left, y + 30);
+    const barX = left + 250, barW = width - 250 - 92;
+    ctx.fillStyle = panel;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(barX, y, barW, 34, 17);
+    else ctx.rect(barX, y, barW, 34);
+    ctx.fill();
+    ctx.fillStyle = axisId === "resilience" || axisId === "precision"
+      ? green : accent;
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(barX, y, Math.max(34, (barW * axis.score) / 100),
+                    34, 17);
+    } else ctx.rect(barX, y, Math.max(34, (barW * axis.score) / 100), 34);
+    ctx.fill();
+    ctx.fillStyle = ink;
+    ctx.font = "800 34px system-ui, sans-serif";
+    ctx.fillText(String(axis.score), barX + barW + 22, y + 30);
+    y += 58;
+  }
+  y += 22;
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(left, y);
+  ctx.lineTo(left + width, y);
+  ctx.stroke();
+  y += 58;
+  ctx.fillStyle = accent;
+  ctx.font = "700 32px system-ui, sans-serif";
+  ctx.fillText("MY PIECE PERSONALITY", left, y);
+  y += 52;
+  ctx.fillStyle = ink;
+  ctx.font = "400 36px system-ui, sans-serif";
+  const glyph = (card) => {
+    for (const name of Object.keys(FUN_GLYPHS)) {
+      if (card.headline.includes(name)) return FUN_GLYPHS[name];
+    }
+    return "♟";
+  };
+  for (const card of (funStats?.cards || []).slice(0, 3)) {
+    for (const text of wrapCanvasText(
+        ctx, `${glyph(card)} ${card.headline}`, width)) {
+      ctx.fillText(text, left, y);
+      y += 46;
+    }
+    y += 8;
+  }
+  ctx.fillStyle = muted;
+  ctx.font = "400 30px system-ui, sans-serif";
+  ctx.fillText("Compare yours — what's your warrior personality?",
+               left, H - 178);
+  ctx.fillStyle = accent;
+  ctx.font = "700 32px system-ui, sans-serif";
+  ctx.fillText(username
+    ? `msreekumar.github.io/blunder-atlas/?vs=${username}`
+    : "msreekumar.github.io/blunder-atlas", left, H - 132);
+  return canvas;
+}
+
 /* ------------------------------------------------------------------ */
 /* Returning-visitor storage (v0.7.1, local-first, no accounts).      */
 /* Only preferences, analysis *summaries* (never raw games), the     */
@@ -1774,7 +2356,6 @@ if (typeof document !== "undefined") {
       } else persistDrills();
       $("drills-slot").innerHTML = drillCard();
       wireDrills();
-    wireFunShare(funStats);
     });
     $("drill-restart")?.addEventListener("click", () => {
       drillState = { index: 0, score: 0, answered: false, finished: false };
@@ -1803,15 +2384,137 @@ if (typeof document !== "undefined") {
       <button type="button" id="fun-share" class="secondary">Copy my piece personality</button>
       <p id="fun-share-status" class="note" aria-live="polite"></p></article>`;
   }
-  function wireFunShare(funStats) {
+  function wireFunShare(funStats, archetype = null, username = null) {
     $("fun-share")?.addEventListener("click", async () => {
-      const text = funStats?.share_text || "";
+      const text = archetype
+        ? personalityShareText(archetype, funStats, username)
+        : funStats?.share_text || "";
       try {
         await navigator.clipboard.writeText(text);
         $("fun-share-status").textContent = "Copied — paste it anywhere.";
       } catch {
         $("fun-share-status").textContent = text;
       }
+    });
+  }
+
+  function shareCardSection(archetype, funStats, username,
+                            compareVs = null) {
+    if (!archetype?.primary) return "";
+    const primary = archetype.primary;
+    const secondary = archetype.secondary;
+    const bars = Object.keys(AXIS_LABELS)
+      .filter((k) => archetype.axes?.[k]?.score != null)
+      .map((k) => {
+        const axis = archetype.axes[k];
+        const evidence = (axis.evidence || []).join("; ");
+        return `<div class="axis-row">
+          <span class="axis-label">${esc(axis.label)}</span>
+          <span class="axis-track" role="img"
+            aria-label="${esc(axis.label)} ${axis.score} of 100">
+            <i style="width:${axis.score}%"></i></span>
+          <b>${axis.score}</b></div>
+          ${evidence ? `<p class="note axis-evidence">${esc(evidence)}.</p>` : ""}`;
+      }).join("");
+    const confNote = archetype.confidence === "forming"
+      ? "Still forming — more games will sharpen this."
+      : archetype.confidence === "provisional"
+        ? "Provisional — based on under 100 games." : "";
+    const compareNote = compareVs &&
+        compareVs.toLowerCase() !== String(username || "").toLowerCase()
+      ? `<p class="compare-note">⚔️ Comparing with <b>${esc(compareVs)}</b>:
+         send them your card and ask for theirs — axes side by side
+         is where the fun is.</p>` : "";
+    return `<article class="card archetype">
+      <p class="coach-eyebrow">⚔️ Your warrior personality</p>
+      <h2>${esc(primary.glyph)} ${esc(primary.title)}</h2>
+      ${secondary ? `<p class="streak">with a streak of
+        <b>${esc(secondary.title)}</b></p>` : ""}
+      <p class="archetype-tagline">${esc(primary.tagline)}</p>
+      <p>${esc(primary.description)}</p>
+      ${secondary ? `<p class="note">${esc(secondary.description)}</p>` : ""}
+      <div class="axis-bars">${bars}</div>
+      <p class="note">Basis: ${esc(archetype.basis)}. Axes are 0–100
+      fighting-style measures, not a ranking of worth. ${esc(confNote)}</p>
+      ${compareNote}
+      <div class="share-preview">
+        <canvas id="share-canvas" width="${SHARE_CARD_WIDTH}"
+          height="${SHARE_CARD_HEIGHT}" role="img"
+          aria-label="Shareable warrior personality card for ${esc(username || "you")}"></canvas>
+      </div>
+      <div class="share-actions">
+        <button type="button" id="share-card">Share my card</button>
+        <button type="button" id="download-card" class="secondary">Download PNG</button>
+        <button type="button" id="copy-personality" class="secondary">Copy text</button>
+      </div>
+      <p id="share-status" class="note" aria-live="polite"></p>
+    </article>`;
+  }
+
+  function shareCardBlob(canvas) {
+    return new Promise((resolve) => {
+      if (!canvas?.toBlob) { resolve(null); return; }
+      canvas.toBlob((blob) => resolve(blob), "image/png");
+    });
+  }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function wireShareCard(archetype, funStats, username) {
+    const canvas = $("share-canvas");
+    if (!canvas || !archetype?.primary) return;
+    try { drawShareCard(canvas, archetype, funStats, username); }
+    catch { /* preview is decorative; buttons report failures */ }
+    const status = $("share-status");
+    const text = personalityShareText(archetype, funStats, username);
+    const filename = `blunder-atlas-${String(username || "warrior")
+      .replace(/[^A-Za-z0-9_-]/g, "") || "warrior"}-personality.png`;
+    $("share-card")?.addEventListener("click", async () => {
+      const blob = await shareCardBlob(canvas);
+      const file = blob && typeof File !== "undefined"
+        ? new File([blob], filename, { type: "image/png" }) : null;
+      try {
+        if (file && navigator.canShare?.({ files: [file] })) {
+          await navigator.share({ files: [file], text,
+            title: "My Blunder Atlas warrior personality" });
+          status.textContent = "Shared — now ask them for theirs.";
+        } else if (navigator.share) {
+          await navigator.share({ text,
+            title: "My Blunder Atlas warrior personality" });
+          status.textContent = "Shared — now ask them for theirs.";
+        } else if (blob) {
+          downloadBlob(blob, filename);
+          status.textContent =
+            "Sharing isn't available here, so the PNG downloaded instead.";
+        } else {
+          status.textContent = text;
+        }
+      } catch (err) {
+        if (err?.name === "AbortError") {
+          status.textContent = "No worries — the card is here when you're ready.";
+        } else if (blob) {
+          downloadBlob(blob, filename);
+          status.textContent = "Share hit a snag, so the PNG downloaded instead.";
+        } else status.textContent = text;
+      }
+    });
+    $("download-card")?.addEventListener("click", async () => {
+      const blob = await shareCardBlob(canvas);
+      if (blob) {
+        downloadBlob(blob, filename);
+        status.textContent = "PNG downloaded — post it anywhere.";
+      } else status.textContent = "PNG isn't available in this browser; copy the text instead.";
+    });
+    $("copy-personality")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = "Copied — paste it anywhere.";
+      } catch { status.textContent = text; }
     });
   }
 
@@ -1838,6 +2541,9 @@ if (typeof document !== "undefined") {
     const principles = options.principles || selectPrinciples(summary);
     const funStats = options.funStats ||
       (games.length ? computeFunStats(games) : null);
+    const archetype = options.archetype ||
+      (games.length ? archetypeForGames(games, summary, funStats)
+                    : archetypeForSummary(summary, funStats));
     const period = summary.months ? `last ${summary.months} months` : "all history";
     $("dashboard").innerHTML = `
       <div class="dash-head">
@@ -1849,6 +2555,8 @@ if (typeof document !== "undefined") {
       ${coachCard(summary, principles)}
       ${weekCard(summary, repairs, principles)}
       ${funCard(funStats)}
+      ${shareCardSection(archetype, funStats, summary.player,
+                          options.compareVs || compareVs)}
       ${openingRepairCards(repairs)}
       <div id="drills-slot">${drillCard()}</div>
       ${accountabilityCard(summary, repairs, options.plan || null)}
@@ -1911,6 +2619,8 @@ if (typeof document !== "undefined") {
     $("dashboard").classList.remove("hidden");
     $("empty").classList.add("hidden");
     wireDrills();
+    wireFunShare(funStats, archetype, summary.player);
+    wireShareCard(archetype, funStats, summary.player);
     const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
     document.querySelectorAll("[data-week-action]").forEach((box) => {
       box.addEventListener("change", () => {
@@ -1923,6 +2633,17 @@ if (typeof document !== "undefined") {
           `${boxes.filter((b) => b.checked).length} of ${boxes.length} done`;
       });
     });
+  }
+
+  const compareVs = typeof location !== "undefined"
+    ? comparePromptFromSearch(location.search) : null;
+  function showComparePrompt() {
+    const box = $("compare-prompt");
+    if (!box || !compareVs) return;
+    box.innerHTML = `<p>⚔️ <b>${esc(compareVs)}</b> shared their warrior
+      personality and wants yours. Enter your Chess.com username
+      above, meet your coach, then share your card back.</p>`;
+    box.classList.remove("hidden");
   }
 
   const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{2,24}$/;
@@ -2020,15 +2741,17 @@ if (typeof document !== "undefined") {
       label.textContent = "Meeting your pieces…";
       await new Promise((resolve) => setTimeout(resolve, 30));
       const funStats = computeFunStats(games);
+      const archetype = archetypeForGames(games, summary, funStats);
       const saved = saveAnalysis(localStorage, {
         username, months, tz, savedAt: new Date().toISOString(),
         games: summary.games, summary, repairs, principles, funStats,
+        archetype,
         coach: { focus: coach.focus?.title || null,
                  target: plan.target, retestDate: plan.retestDate },
         plan,
       });
       render(summary, games, { repairs, plan, principles, funStats,
-        deltaHtml: deltaHtml(saved.entry) });
+        archetype, deltaHtml: deltaHtml(saved.entry) });
       showWelcome(saved.ok ? saved.entry : null);
       if (!saved.ok) {
         $("welcome").innerHTML =
@@ -2105,6 +2828,7 @@ if (typeof document !== "undefined") {
         plan: entry.plan || null,
         principles: entry.principles || null,
         funStats: entry.funStats || null,
+        archetype: entry.archetype || null,
         deltaHtml: deltaHtml(entry) });
       showWelcome(entry);
     }
@@ -2113,5 +2837,6 @@ if (typeof document !== "undefined") {
   $("analyze-form").addEventListener("submit", analyze);
   globalThis.__blunderAtlasReady = true;
   wireSavedDataControls();
+  showComparePrompt();
   restoreSaved();
 }

@@ -141,6 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--cache-dir", default="data/cache")
     cp.add_argument("--refresh", action="store_true")
     cp.add_argument("--out", default="reports/compare.html")
+    ar = sub.add_parser(
+        "archetype",
+        help="warrior personality from your stored games + snapshots")
+    ar.add_argument("--username", required=True)
+    ar.add_argument("--db", default="data/blunder-atlas.db")
+    ar.add_argument("--tz", default="America/Los_Angeles")
     s = sub.add_parser("serve", help="run the local web app (needs [web] extra)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
@@ -402,14 +408,32 @@ def _fun_stats(db, pid, games):
     return stats
 
 
+def _archetype(db, pid, username, games, fun_stats,
+               tz_name="America/Los_Angeles"):
+    """Warrior archetype from stored games + latest snapshots.
+
+    Engine conversion/save enrich Resilience/Precision when a local
+    engine/motif snapshot exists; the basis label says so."""
+    from .archetype import archetype_for_games
+    layer0 = db.latest_snapshot(pid, ("layer0",))
+    engine = db.latest_snapshot(pid, ("motifs", "engine"))
+    summary = layer0["payload"] if layer0 else analyze(
+        games, tz_name=tz_name)
+    return archetype_for_games(
+        games, summary, fun_stats,
+        engine["payload"] if engine else None, tz_name)
+
+
 def _render_space(db, pid, username, out_path):
     from .space import render_space_html
     prof = db.profile(username)
     games = db.games(pid)
+    fun_stats = _fun_stats(db, pid, games)
     html_text = render_space_html(
         prof, len(games), db.ratings_by_time_class(pid),
         db.snapshots(pid), db.latest_plan(pid), db.drills(pid),
-        fun_stats=_fun_stats(db, pid, games))
+        fun_stats=fun_stats,
+        archetype=_archetype(db, pid, username, games, fun_stats))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html_text, encoding="utf-8")
@@ -495,6 +519,37 @@ def _progress_cmd(args) -> int:
         print(f"{metric_label(r['metric'])}: {r['latest']} "
               f"({delta}, based on {r['n']})")
     print(f"space: {out}")
+    return 0
+
+
+def _archetype_cmd(args) -> int:
+    from .archetype import share_text
+    from .profile import ProfileDB
+    with ProfileDB(args.db) as db:
+        prof = db.profile(args.username)
+        if prof is None:
+            print(f"error: no profile for {args.username!r} — run "
+                  "`blunder-atlas space` first", file=sys.stderr)
+            return 2
+        pid = prof["id"]
+        games = db.games(pid)
+        fun_stats = _fun_stats(db, pid, games)
+        archetype = _archetype(db, pid, args.username, games,
+                               fun_stats, args.tz)
+    primary = archetype["primary"]
+    print(f"{primary['glyph']} {primary['title']}"
+          + (f" (with a streak of "
+             f"{archetype['secondary']['title']})"
+             if archetype.get("secondary") else "")
+          + f" · {archetype['confidence']} · based on "
+            f"{archetype['games']:,} games")
+    print(primary["description"])
+    for axis in archetype["axes"].values():
+        if axis["score"] is not None:
+            print(f"  {axis['label']}: {axis['score']}/100 — "
+                  + "; ".join(axis["evidence"]))
+    print()
+    print(share_text(archetype, fun_stats, prof["display_name"]))
     return 0
 
 
@@ -598,6 +653,8 @@ def main(argv: list[str] | None = None) -> int:
         return _engine(args)
     if args.command == "drills":
         return _drills(args)
+    if args.command == "archetype":
+        return _archetype_cmd(args)
     if args.command == "space":
         return _space(args)
     if args.command == "plan":
