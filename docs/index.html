@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blunder Atlas — your personal chess coach</title>
-<meta name="description" content="Enter a Chess.com username and meet your personal chess coach: strengths first, one clear focus, plain-language numbers. Runs entirely in your browser.">
+<meta name="description" content="Enter a Chess.com or Lichess username and meet your personal chess coach: strengths first, one clear focus, plain-language numbers. Runs entirely in your browser.">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -12,15 +12,22 @@
   <div class="hero-inner">
     <p class="eyebrow">♞ Blunder Atlas — your personal chess coach, trained on your own games</p>
     <h1>Meet your coach.</h1>
-    <p class="lede">Enter a Chess.com username. Your coach reviews
+    <p class="lede">Enter a Chess.com or Lichess username. Your coach reviews
     your public games and starts with what's already working — then one
     clear focus, a week of concrete actions, opening repairs from your
     own losses, drills you can play right here, and a warrior
     personality card you can share and compare with friends. The numbers are
     underneath when you want them, in plain language.</p>
     <form id="analyze-form" novalidate>
+      <div class="field">
+        <label for="source">Platform</label>
+        <select id="source" name="source">
+          <option value="chesscom" selected>Chess.com</option>
+          <option value="lichess">Lichess</option>
+        </select>
+      </div>
       <div class="field grow">
-        <label for="username">Chess.com username</label>
+        <label for="username" id="username-label">Chess.com username</label>
         <input id="username" name="username" type="text" required
                autocomplete="off" autocapitalize="none" spellcheck="false"
                placeholder="e.g. hikaru" maxlength="25">
@@ -54,7 +61,9 @@
       <button id="submit" type="submit">Meet my coach</button>
     </form>
     <p class="hint">🔒 Privacy: games are fetched directly from Chess.com
-    to your browser and analyzed on this page. There is no server and no
+    or Lichess to your browser and analyzed on this page. Lichess games
+    that were computer-analyzed there also bring engine numbers with
+    them — a bonus snapshot, labelled with its coverage. There is no server and no
     account. To save you redoing this, your last review summary (not your
     raw games), checklist, and drill progress are kept only in this
     browser — clear them anytime below. Public data only, no login.</p>
@@ -101,7 +110,7 @@
 </main>
 
 <footer>
-  <p>Blunder Atlas v0.9.3 · your personal chess coach, trained
+  <p>Blunder Atlas v0.10.0 · your personal chess coach, trained
   on your own games · points count win = 1, draw = ½ · ⚠ = based on
   few games, a hint not a verdict ·
   <a href="https://github.com/msreekumar/blunder-atlas">Source on GitHub</a></p>
@@ -118,6 +127,6 @@
       }
     });
   </script>
-  <script type="module" src="app.js?v=0.9.3"></script>
+  <script type="module" src="app.js?v=0.10.0"></script>
 </body>
 </html>

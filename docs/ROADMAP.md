@@ -196,6 +196,21 @@
   `blunder-atlas archetype` CLI; local engine snapshot enriches
   Resilience/Precision via save/conversion, labelled
 
+## v0.10 — Lichess demo + specific repairs (shipped)
+- Platform toggle on the hosted demo: Lichess public-API NDJSON
+  (rated bullet/blitz/rapid/classical, 5,000-game cap stated),
+  normalized into the same game shape; termination mapped into the
+  shared vocabulary; source-aware storage/prefs/week/share links
+  (`?vs=name&src=lichess`), legacy saves migrate as Chess.com
+- Engine snapshot from Lichess-analyzed games: per-move evals ->
+  win% blunder/mistake counts, average move quality, phase split,
+  coverage labelled, 20+ analyzed-game gate — real engine numbers
+  in the browser for Lichess users before Stockfish WASM lands
+- Specific opening repairs from the player's own branches (own-move
+  choice vs alternative, or opponent move met badly), sample-gated;
+  repairs ranked by points impact; "Your week" moved below drills
+  and repairs per friend feedback
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

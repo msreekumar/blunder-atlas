@@ -248,3 +248,7 @@ details.numbers summary{min-height:48px;display:flex;align-items:center;
   .share-actions{display:grid;grid-template-columns:1fr}
   .share-actions button{width:100%}
 }
+
+.specific-repair{background:var(--panel2);border-left:3px solid var(--accent);
+  border-radius:8px;padding:.7rem .9rem;color:var(--ink)!important}
+.engine-box{border-color:rgba(127,176,105,.55)}

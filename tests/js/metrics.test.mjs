@@ -51,6 +51,16 @@ import {
   wrapCanvasText,
   SHARE_CARD_WIDTH,
   SHARE_CARD_HEIGHT,
+  normalizeLichessGame,
+  parseLichessNdjson,
+  fetchLichessGames,
+  fetchGamesForSource,
+  lichessEngineSummary,
+  lichessWinPct,
+  specificOpeningRepair,
+  formatMoveSequence,
+  analysisKey,
+  compareSourceFromSearch,
 } from "../../docs/app.js";
 import { readFileSync } from "node:fs";
 
@@ -386,7 +396,8 @@ test("storage: prefs + analysis save/restore, previous kept for delta", () => {
   const s = fakeStorage();
   assert.equal(loadPrefs(s), null);
   savePrefs(s, { username: "tester", months: 12, tz: "UTC" });
-  assert.deepEqual(loadPrefs(s), { username: "tester", months: 12, tz: "UTC" });
+  assert.deepEqual(loadPrefs(s),
+    { username: "tester", months: 12, tz: "UTC", source: "chesscom" });
   const first = saveAnalysis(s, entryFixture("tester", "2026-12-01T00:00:00Z", 50));
   assert.equal(first.ok, true);
   const second = saveAnalysis(s, entryFixture("tester", "2026-12-14T00:00:00Z", 51.6));
@@ -732,4 +743,195 @@ test("archetype persists in returning-visitor storage", () => {
   const restored = latestAnalysis(storage);
   assert.equal(restored.archetype.primary.id, "night_owl_warrior");
   assert.equal(restored.archetype.axes.resilience.score, 74);
+});
+
+
+/* ---- v0.10: Lichess demo support ---------------------------------- */
+const lichessRaw = (over = {}) => ({
+  id: "abcd1234", rated: true, variant: "standard", speed: "rapid",
+  perf: "rapid", createdAt: 1765000000000, lastMoveAt: 1765000600000,
+  status: "mate", winner: "white",
+  players: {
+    white: { user: { name: "Hero", id: "hero" }, rating: 1800,
+             analysis: { inaccuracy: 2, mistake: 1, blunder: 0,
+                         acpl: 31, accuracy: 88 } },
+    black: { user: { name: "Rival", id: "rival" }, rating: 1750,
+             analysis: { inaccuracy: 4, mistake: 2, blunder: 1,
+                         acpl: 55, accuracy: 79 } },
+  },
+  opening: { eco: "D02", name: "London System", ply: 5 },
+  clock: { initial: 600, increment: 5 },
+  moves: "d4 d5 Bf4 Nf6 e3 e6 Nf3 c5 c3 Nc6",
+  pgn: '[White "Hero"]\n[Black "Rival"]\n\n1. d4 d5 2. Bf4 Nf6 3. e3 e6 1-0',
+  analysis: [{ eval: 20 }, { eval: 10 }, { eval: 30 }],
+  ...over,
+});
+
+test("lichess normalize: shape, termination mapping, accuracy, evals", () => {
+  const { game: g, skip } = normalizeLichessGame(lichessRaw(), "hero");
+  assert.equal(skip, null);
+  assert.equal(g.source, "lichess");
+  assert.equal(g.game_id, "https://lichess.org/abcd1234");
+  assert.equal(g.color, "white");
+  assert.equal(g.result, "W");
+  assert.equal(g.termination, "checkmated"); // mate -> chesscom vocab
+  assert.equal(g.time_class, "rapid");
+  assert.equal(g.time_control, "600+5");
+  assert.equal(g.opening, "London System");
+  assert.equal(g.player_accuracy, 88);
+  assert.equal(g.lichess_evals.length, 3);
+  assert.equal(g.lichess_counts.acpl, 31);
+
+  const resignLoss = normalizeLichessGame(lichessRaw({
+    status: "resign", winner: "white",
+    players: {
+      white: { user: { name: "Rival" }, rating: 1900 },
+      black: { user: { name: "Hero" }, rating: 1800 },
+    },
+  }), "Hero").game;
+  assert.equal(resignLoss.color, "black");
+  assert.equal(resignLoss.result, "L");
+  assert.equal(resignLoss.termination, "resigned");
+
+  const timeout = normalizeLichessGame(
+    lichessRaw({ status: "timeout", winner: "black" }), "Hero").game;
+  assert.equal(timeout.termination, "timeout");
+  assert.equal(timeout.result, "L");
+
+  const draw = normalizeLichessGame(
+    lichessRaw({ status: "stalemate", winner: undefined }), "Hero").game;
+  assert.equal(draw.result, "D");
+  assert.equal(draw.termination, "stalemate");
+
+  const variant = normalizeLichessGame(
+    lichessRaw({ variant: "chess960" }), "Hero");
+  assert.equal(variant.game, null);
+  assert.match(variant.skip, /variant/);
+  const absent = normalizeLichessGame(lichessRaw(), "SomeoneElse");
+  assert.equal(absent.game, null);
+});
+
+test("lichess NDJSON parse + fetch: params, errors, cap note", async () => {
+  const ndjson = [JSON.stringify(lichessRaw()),
+                  JSON.stringify(lichessRaw({ id: "efgh5678",
+                    lastMoveAt: 1765001200000 })),
+                  "not json", ""].join("\n");
+  const parsed = parseLichessNdjson(ndjson, "Hero");
+  assert.equal(parsed.games.length, 2);
+  assert.equal(parsed.skipped.length, 1);
+
+  let seenUrl = null;
+  const okFetch = async (url, opts) => {
+    seenUrl = url;
+    assert.equal(opts.headers.Accept, "application/x-ndjson");
+    return { ok: true, status: 200, text: async () => ndjson };
+  };
+  const { games, capped } = await fetchLichessGames("Hero", 12, {
+    fetchImpl: okFetch, now: new Date("2026-12-15T00:00:00Z") });
+  assert.equal(games.length, 2);
+  assert.equal(capped, false);
+  assert.match(seenUrl, /lichess\.org\/api\/games\/user\/hero\?/);
+  assert.match(seenUrl, /perfType=bullet%2Cblitz%2Crapid%2Cclassical/);
+  assert.match(seenUrl, /evals=true/);
+  assert.match(seenUrl, /pgnInJson=true/);
+  assert.match(seenUrl, /max=5000/);
+  assert.match(seenUrl, /since=\d+/);
+
+  const viaDispatch = await fetchGamesForSource("lichess", "Hero", 12,
+    { fetchImpl: okFetch, now: new Date("2026-12-15T00:00:00Z") });
+  assert.equal(viaDispatch.games[0].source, "lichess");
+
+  await assert.rejects(
+    fetchLichessGames("Ghost", 12, { fetchImpl: async () =>
+      ({ ok: false, status: 404, text: async () => "" }) }),
+    /No Lichess player/);
+  await assert.rejects(
+    fetchLichessGames("Hero", 12, { fetchImpl: async () =>
+      ({ ok: false, status: 429, text: async () => "" }) }),
+    /rate-limited/);
+  await assert.rejects(
+    fetchLichessGames("Hero", 12, { fetchImpl: async () =>
+      ({ ok: true, status: 200, text: async () => "" }) }),
+    /No rated/);
+});
+
+test("lichess engine summary: win% math, gates, phases, coverage", () => {
+  assert.equal(lichessWinPct({ eval: 0 }), 50);
+  assert.equal(lichessWinPct({ mate: 3 }), 100);
+  assert.equal(lichessWinPct({ mate: -2 }), 0);
+  const mk = (i) => game({ source: "lichess", game_id: `g${i}`,
+    lichess_evals: [{ eval: 0 }, { eval: 0 }, { eval: -400 }, { eval: -400 }],
+    lichess_counts: { acpl: 40, blunder: 1, mistake: 0 } });
+  assert.equal(lichessEngineSummary([mk(1), mk(2)]), null); // <20 gate
+  const games = Array.from({ length: 20 }, (_, i) => mk(i));
+  games.push(game({ source: "lichess", game_id: "plain" })); // unanalyzed
+  const s = lichessEngineSummary(games);
+  assert.equal(s.analyzed_games, 20);
+  assert.equal(s.total_games, 21);
+  assert.equal(s.player_moves, 40);
+  assert.equal(s.blunders, 20); // 0 -> -400cp is a 31pp win% drop
+  assert.equal(s.blunders_per_100, 50);
+  assert.equal(s.acpl, 200);
+  assert.equal(s.phases.opening.blunders_per_100, 50);
+  assert.equal(s.lichess_reported.mean_acpl, 40);
+  assert.match(s.label, /20 of 21 games/);
+});
+
+test("specific opening repair: own-move branch, opponent branch, thin data", () => {
+  const mkGames = (choice, result, n, color = "white") =>
+    Array.from({ length: n }, (_, i) => game({
+      color, result, opening: "Test Opening",
+      game_id: `${choice}-${result}-${i}`,
+      pgn: `1. d4 d5 2. ${choice} Nf6 3. Nf3 e6 4. e3 c5`,
+    }));
+  const games = [...mkGames("Nc3", "L", 20), ...mkGames("Nf3", "W", 20)];
+  const specific = specificOpeningRepair(games);
+  assert.equal(specific.kind, "your-move");
+  assert.equal(specific.choice, "2.Nc3");
+  assert.equal(specific.alternative, "2.Nf3");
+  assert.match(specific.text, /After 1\.d4 d5, your 2\.Nc3 scores 0\.0/);
+  assert.match(specific.text, /Prepare 2\.Nf3/);
+  const repairs = openingRepairs(
+    games.map((g) => ({ ...g, result: g.result })), { minGames: 30 });
+  assert.equal(repairs.length, 0); // 50 points/100 overall: not leaking
+
+  const oppGames = [
+    ...Array.from({ length: 20 }, (_, i) => game({ result: "L",
+      game_id: `opp-a-${i}`, pgn: "1. d4 e5 2. dxe5 d6 3. Nf3 dxe5" })),
+    ...Array.from({ length: 20 }, (_, i) => game({ result: "W",
+      game_id: `opp-b-${i}`, pgn: "1. d4 e5 2. dxe5 Nc6 3. Nf3 d6" })),
+  ];
+  const opp = specificOpeningRepair(oppGames);
+  assert.equal(opp.kind, "opponent-move");
+  assert.equal(opp.choice, "2...d6");
+  assert.match(opp.text, /when they play 2\.\.\.d6/);
+
+  assert.equal(specificOpeningRepair(mkGames("Nc3", "L", 5)), null);
+  assert.equal(formatMoveSequence(["d4", "d5", "c4", "e6"]),
+               "1.d4 d5 2.c4 e6");
+});
+
+test("storage: source keying, legacy migration, share/compare source", () => {
+  assert.equal(analysisKey("Hero", 12, "UTC"),
+               analysisKey("hero", 12, "UTC", "chesscom"));
+  assert.notEqual(analysisKey("Hero", 12, "UTC", "lichess"),
+                  analysisKey("Hero", 12, "UTC", "chesscom"));
+  const s = fakeStorage();
+  saveAnalysis(s, entryFixture("hero", "2026-12-01T00:00:00Z", 50));
+  saveAnalysis(s, { ...entryFixture("hero", "2026-12-02T00:00:00Z", 55),
+                    source: "lichess" });
+  const entries = loadAnalyses(s);
+  assert.equal(Object.keys(entries).length, 2);
+  const sources = Object.values(entries).map((e) => e.source).sort();
+  assert.deepEqual(sources, ["chesscom", "lichess"]);
+  savePrefs(s, { username: "hero", months: 6, tz: "UTC",
+                 source: "lichess" });
+  assert.equal(loadPrefs(s).source, "lichess");
+  assert.equal(compareSourceFromSearch("?vs=Hero&src=lichess"), "lichess");
+  assert.equal(compareSourceFromSearch("?vs=Hero"), "chesscom");
+  const archetype = computeArchetype(NIGHT_OWL);
+  assert.match(personalityShareText(archetype, null, "Hero", "lichess"),
+               /\?vs=Hero&src=lichess/);
+  assert.doesNotMatch(personalityShareText(archetype, null, "Hero"),
+                      /src=/);
 });

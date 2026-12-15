@@ -1,14 +1,17 @@
-# Launch checklist — v0.9, LinkedIn traffic
+# Launch checklist — v0.10, LinkedIn traffic
 
 Blunder Atlas is public and the demo is live:
 <https://msreekumar.github.io/blunder-atlas/> is the link for
 LinkedIn, and this repo is the code behind it. v0.8 was the MVP
-launch point and v0.9 adds the shareable warrior-personality card
-on top: coach-first page, thinking principles, piece-personality
-fun stats, archetype share card with compare link, opening
-repairs, starter drills, returning-visitor storage. Fine-tuning continues after launch; browser
-Stockfish, accounts/sync, and demo Lichess/comparison are
-explicitly *not* launch blockers — they are the follow-up posts.
+launch point, v0.9 added the shareable warrior-personality card,
+and v0.10 adds Lichess usernames on the demo (with an engine
+snapshot from Lichess-analyzed games) plus specific, from-your-own-
+games opening repairs: coach-first page, thinking principles,
+piece-personality fun stats, archetype share card with compare
+link, opening repairs, starter drills, returning-visitor storage.
+Fine-tuning continues after launch; browser Stockfish and
+accounts/sync are explicitly *not* launch blockers — they are the
+follow-up posts.
 
 Nothing here publishes anything by itself — each step is a
 deliberate click by Manu.

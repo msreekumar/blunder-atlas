@@ -1,8 +1,11 @@
 // Blunder Atlas — static GitHub Pages demo.
 //
 // Everything runs in the visitor's browser: games are fetched directly
-// from the Chess.com Published-Data API (public, read-only, CORS-enabled)
-// and analyzed locally. Nothing is sent to or stored by this site.
+// from the Chess.com Published-Data API or the Lichess public API
+// (both public, read-only, CORS-enabled) and analyzed locally.
+// Nothing is sent to or stored by this site. Lichess games that were
+// computer-analyzed there also carry per-move engine evals, which the
+// demo turns into a labelled engine snapshot (v0.10).
 //
 // The analysis functions below are a faithful port of the Python core
 // (src/blunder_atlas/chesscom.py + metrics.py) and are pure/separable so
@@ -10,6 +13,18 @@
 // for parity against the Python report on real data.
 
 export const API_BASE = "https://api.chess.com/pub";
+export const LICHESS_API_BASE = "https://lichess.org/api";
+export const MAX_LICHESS_GAMES = 5000;
+export const SOURCES = {
+  chesscom: { id: "chesscom", label: "Chess.com" },
+  lichess: { id: "lichess", label: "Lichess" },
+};
+export function normalizeSource(source) {
+  return source === "lichess" ? "lichess" : "chesscom";
+}
+export function sourceLabel(source) {
+  return SOURCES[normalizeSource(source)].label;
+}
 export const SMALL_SAMPLE = 30;
 export const SESSION_GAP_SECONDS = 60 * 60;
 const Z95 = 1.959964;
@@ -161,6 +176,206 @@ export function normalizeGame(raw, username) {
       opponent_accuracy: accuracies[color === "white" ? "black" : "white"] ?? null,
     },
     skip: null,
+  };
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Lichess normalization (v0.10; mirrors lichess.py, with termination */
+/* mapped into the Chess.com vocabulary the coach/archetype read:     */
+/* mate -> checkmated, resign -> resigned, timeout -> timeout).      */
+/* ------------------------------------------------------------------ */
+const LICHESS_SPEED_TO_TIME_CLASS = {
+  ultraBullet: "bullet", bullet: "bullet", blitz: "blitz",
+  rapid: "rapid", classical: "classical", correspondence: "daily",
+};
+const LICHESS_TERMINATION = {
+  mate: "checkmated", resign: "resigned", timeout: "timeout",
+  outoftime: "timeout", draw: "agreed", stalemate: "stalemate",
+  insufficientMaterialClaim: "insufficient", cheat: "abandoned",
+  noStart: "abandoned", unknownFinish: "abandoned", variantEnd: "agreed",
+};
+const LICHESS_DRAW_STATUSES = new Set(
+  ["draw", "stalemate", "insufficientMaterialClaim"]);
+
+function lichessPlayerName(side) {
+  const user = side?.user || {};
+  return String(user.name || user.id || "");
+}
+
+export function normalizeLichessGame(raw, username) {
+  const players = raw?.players || {};
+  const white = players.white || {}, black = players.black || {};
+  const target = String(username).toLowerCase();
+  let color, me, opp;
+  if (lichessPlayerName(white).toLowerCase() === target) {
+    color = "white"; me = white; opp = black;
+  } else if (lichessPlayerName(black).toLowerCase() === target) {
+    color = "black"; me = black; opp = white;
+  } else {
+    return { game: null,
+      skip: `player '${username}' not in game ${raw?.id || "?"}` };
+  }
+  const variant = raw.variant || "standard";
+  if (variant !== "standard") {
+    return { game: null, skip: `variant '${variant}' skipped (${raw.id || "?"})` };
+  }
+  const status = String(raw.status || "");
+  let result;
+  if (raw.winner === color) result = "W";
+  else if (raw.winner === "white" || raw.winner === "black") result = "L";
+  else if (LICHESS_DRAW_STATUSES.has(status) || status) result = "D";
+  else return { game: null,
+    skip: `no result in game ${raw.id || "?"} (status '${status}')` };
+  const clock = raw.clock || {};
+  const opening = raw.opening || {};
+  const movesText = String(raw.moves || "");
+  const plies = movesText ? movesText.split(/\s+/).filter(Boolean).length : 0;
+  const myAnalysis = me.analysis || {};
+  const oppAnalysis = opp.analysis || {};
+  return {
+    game: {
+      source: "lichess",
+      game_id: raw.id ? `https://lichess.org/${raw.id}` : "",
+      end_time_ms: raw.lastMoveAt || raw.createdAt || null,
+      color,
+      result,
+      opponent: lichessPlayerName(opp),
+      player_rating: me.rating ?? null,
+      opponent_rating: opp.rating ?? null,
+      time_class: LICHESS_SPEED_TO_TIME_CLASS[raw.speed] || raw.speed || null,
+      time_control: clock.initial != null
+        ? `${clock.initial}+${clock.increment || 0}` : null,
+      opening: opening.name || null,
+      eco: opening.eco || null,
+      termination: LICHESS_TERMINATION[status] || status.toLowerCase() || null,
+      move_count: plies ? Math.ceil(plies / 2) : null,
+      pgn: raw.pgn || (movesText || null),
+      player_accuracy: myAnalysis.accuracy ?? null,
+      opponent_accuracy: oppAnalysis.accuracy ?? null,
+      // Lichess computer-analysis payload, when the game was analyzed
+      // there. Per-move evals are centipawns from White's perspective
+      // (or {mate: n}); the summary counts are Lichess's own.
+      lichess_evals: Array.isArray(raw.analysis) && raw.analysis.length
+        ? raw.analysis : null,
+      lichess_counts: myAnalysis.acpl != null ? {
+        acpl: myAnalysis.acpl,
+        inaccuracy: myAnalysis.inaccuracy ?? null,
+        mistake: myAnalysis.mistake ?? null,
+        blunder: myAnalysis.blunder ?? null,
+        accuracy: myAnalysis.accuracy ?? null,
+      } : null,
+    },
+    skip: null,
+  };
+}
+
+export function parseLichessNdjson(text, username) {
+  const games = [];
+  const skipped = [];
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let raw;
+    try { raw = JSON.parse(trimmed); }
+    catch { skipped.push("unparseable NDJSON line skipped"); continue; }
+    const { game, skip } = normalizeLichessGame(raw, username);
+    if (game) games.push(game);
+    else if (skip) skipped.push(skip);
+  }
+  return { games, skipped };
+}
+
+/* Engine snapshot from Lichess-analyzed games. Win% uses the Lichess
+   formula (same as engine.py); a blunder drops win% by 20+, a mistake
+   10+, an inaccuracy 5+. Evals are after each ply, White's view; the
+   position before ply 0 is taken as level (0cp), so first-move losses
+   are approximate. Phase is by move number only on this page (the
+   local engine splits by material) and is labelled as such. */
+export function lichessWinPct(entry) {
+  if (!entry) return null;
+  if (entry.mate != null) return entry.mate > 0 ? 100 : 0;
+  const cp = entry.eval ?? 0;
+  if (cp >= 10000) return 100;
+  if (cp <= -10000) return 0;
+  return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+}
+function lichessCpCapped(entry) {
+  if (!entry) return 0;
+  if (entry.mate != null) return entry.mate > 0 ? 1000 : -1000;
+  return Math.max(-1000, Math.min(1000, entry.eval ?? 0));
+}
+
+export function lichessEngineSummary(games, { minGames = 20 } = {}) {
+  const all = games || [];
+  const analyzed = all.filter((g) => g.lichess_evals?.length);
+  if (analyzed.length < minGames) return null;
+  let moves = 0, cpLoss = 0, blunders = 0, mistakes = 0, inaccuracies = 0;
+  const phases = {
+    opening: { moves: 0, blunders: 0, mistakes: 0, cpLoss: 0 },
+    middlegame: { moves: 0, blunders: 0, mistakes: 0, cpLoss: 0 },
+    endgame: { moves: 0, blunders: 0, mistakes: 0, cpLoss: 0 },
+  };
+  for (const g of analyzed) {
+    const evals = g.lichess_evals;
+    const playerPly = g.color === "white" ? 0 : 1;
+    for (let ply = playerPly; ply < evals.length; ply += 2) {
+      const before = ply === 0 ? { eval: 0 } : evals[ply - 1];
+      const after = evals[ply];
+      if (!before || !after) continue;
+      const sign = g.color === "white" ? 1 : -1;
+      const winBefore = sign > 0 ? lichessWinPct(before)
+        : 100 - lichessWinPct(before);
+      const winAfter = sign > 0 ? lichessWinPct(after)
+        : 100 - lichessWinPct(after);
+      const loss = Math.max(0, winBefore - winAfter);
+      const cp = Math.max(0,
+        sign * (lichessCpCapped(before) - lichessCpCapped(after)));
+      const moveNumber = Math.floor(ply / 2) + 1;
+      const phase = moveNumber <= 10 ? phases.opening
+        : moveNumber >= 35 ? phases.endgame : phases.middlegame;
+      moves += 1; cpLoss += cp; phase.moves += 1; phase.cpLoss += cp;
+      if (loss >= 20) { blunders += 1; phase.blunders += 1; }
+      else if (loss >= 10) { mistakes += 1; phase.mistakes += 1; }
+      else if (loss >= 5) inaccuracies += 1;
+    }
+  }
+  if (!moves) return null;
+  const per100 = (n, d) => d ? round1((100 * n) / d) : null;
+  const phaseOut = {};
+  for (const [name, ph] of Object.entries(phases)) {
+    phaseOut[name] = {
+      moves: ph.moves,
+      blunders_per_100: per100(ph.blunders, ph.moves),
+      mistakes_per_100: per100(ph.mistakes, ph.moves),
+      acpl: ph.moves ? round1(ph.cpLoss / ph.moves) : null,
+    };
+  }
+  const counted = analyzed.filter((g) => g.lichess_counts?.acpl != null);
+  return {
+    source: "lichess-analysis",
+    analyzed_games: analyzed.length,
+    total_games: all.length,
+    coverage_pct: round1((100 * analyzed.length) / all.length),
+    player_moves: moves,
+    acpl: round1(cpLoss / moves),
+    blunders, mistakes, inaccuracies,
+    blunders_per_100: per100(blunders, moves),
+    mistakes_per_100: per100(mistakes, moves),
+    phases: phaseOut,
+    lichess_reported: counted.length ? {
+      games: counted.length,
+      mean_acpl: round1(counted.reduce(
+        (s, g) => s + g.lichess_counts.acpl, 0) / counted.length),
+      blunders: counted.reduce(
+        (s, g) => s + (g.lichess_counts.blunder || 0), 0),
+      mistakes: counted.reduce(
+        (s, g) => s + (g.lichess_counts.mistake || 0), 0),
+    } : null,
+    label: `Engine snapshot from Lichess-analyzed games ` +
+      `(${analyzed.length.toLocaleString("en-US")} of ` +
+      `${all.length.toLocaleString("en-US")} games had computer ` +
+      `analysis on Lichess)`,
   };
 }
 
@@ -483,6 +698,140 @@ const TERMINATION_PLAIN = {
   stalemate: "stalemate", insufficient: "insufficient material",
   "50move": "the fifty-move rule", timevsinsufficient: "time vs insufficient material",
 };
+
+/* Specific opening repair (v0.10, friend feedback: family advice was
+   too generic). Mine the player's own games in the opening for a
+   recurring decision point: a move they choose that scores badly
+   next to an alternative they also play, or an opponent move they
+   keep meeting badly. Sample-gated; returns null when data is thin
+   and the caller falls back to the family-level advice. Scores are
+   correlations from their own games, labelled with sample sizes. */
+export function formatMoveSequence(sans, uptoPly = sans.length) {
+  const parts = [];
+  for (let ply = 0; ply < Math.min(uptoPly, sans.length); ply++) {
+    if (ply % 2 === 0) parts.push(`${ply / 2 + 1}.${sans[ply]}`);
+    else parts.push(sans[ply]);
+  }
+  return parts.join(" ");
+}
+export function moveLabel(san, ply) {
+  const n = Math.floor(ply / 2) + 1;
+  return ply % 2 === 0 ? `${n}.${san}` : `${n}...${san}`;
+}
+
+export function specificOpeningRepair(games, {
+  maxPly = 16, minNode = 20, minChoice = 10, minAlt = 8, minGap = 15,
+} = {}) {
+  const scored = (gs) => gs.length
+    ? round1((100 * gs.reduce((s, g) => s + scoreOf(g), 0)) / gs.length)
+    : null;
+  // nodes: prefixKey -> {prefix, ply, choices: Map choice -> games[]}
+  const playerNodes = new Map();
+  const opponentNodes = new Map();
+  for (const g of games || []) {
+    if (!g.pgn) continue;
+    const sans = extractSanMoves(g.pgn);
+    if (sans.length < 4) continue;
+    const playerPly = g.color === "white" ? 0 : 1;
+    for (let ply = 2; ply < Math.min(sans.length, maxPly); ply++) {
+      const prefix = sans.slice(0, ply);
+      const key = `${g.color}|${prefix.join(" ")}`;
+      const nodes = ply % 2 === playerPly ? playerNodes : opponentNodes;
+      if (!nodes.has(key)) {
+        nodes.set(key, { prefix, ply, choices: new Map() });
+      }
+      const node = nodes.get(key);
+      if (!node.choices.has(sans[ply])) node.choices.set(sans[ply], []);
+      node.choices.get(sans[ply]).push(g);
+    }
+  }
+  let best = null;
+  for (const node of playerNodes.values()) {
+    const total = [...node.choices.values()]
+      .reduce((s, gs) => s + gs.length, 0);
+    if (total < minNode || node.choices.size < 2) continue;
+    const ranked = [...node.choices.entries()]
+      .map(([choice, gs]) => ({ choice, games: gs.length,
+                                 points: scored(gs) }))
+      .filter((c) => c.games >= minAlt)
+      .sort((a, b) => a.points - b.points);
+    if (ranked.length < 2) continue;
+    const worst = ranked[0];
+    const alt = ranked[ranked.length - 1];
+    if (worst.games < minChoice) continue;
+    const gap = round1(alt.points - worst.points);
+    if (gap < minGap || worst.points >= 55) continue;
+    const strength = gap * Math.sqrt(Math.min(worst.games, alt.games));
+    if (!best || strength > best.strength) {
+      best = { kind: "your-move", strength, node, worst, alt, gap };
+    }
+  }
+  if (best) {
+    const { node, worst, alt } = best;
+    const prefixText = formatMoveSequence(node.prefix);
+    const worstLabel = moveLabel(worst.choice, node.ply);
+    const altLabel = moveLabel(alt.choice, node.ply);
+    const caution = Math.min(worst.games, alt.games) < 20
+      ? " Samples are still small, so treat it as a lead to test, not a verdict."
+      : "";
+    return {
+      kind: "your-move",
+      prefix: prefixText,
+      choice: worstLabel, choice_games: worst.games,
+      choice_points: worst.points,
+      alternative: altLabel, alternative_games: alt.games,
+      alternative_points: alt.points,
+      text: `After ${prefixText}, your ${worstLabel} scores ` +
+        `${worst.points.toFixed(1)} points per 100 games (based on ` +
+        `${worst.games} games), while your ${altLabel} scores ` +
+        `${alt.points.toFixed(1)} (based on ${alt.games} games). ` +
+        `Prepare ${altLabel} as your default here — same opening, ` +
+        `better branch.${caution}`,
+    };
+  }
+  // Fallback: an opponent move the player keeps meeting badly.
+  let bestOpp = null;
+  for (const node of opponentNodes.values()) {
+    const total = [...node.choices.values()]
+      .reduce((s, gs) => s + gs.length, 0);
+    if (total < minNode || node.choices.size < 2) continue;
+    for (const [choice, gs] of node.choices) {
+      if (gs.length < minChoice) continue;
+      const rest = [...node.choices.entries()]
+        .filter(([c]) => c !== choice).flatMap(([, restGs]) => restGs);
+      if (rest.length < minAlt) continue;
+      const points = scored(gs);
+      const restPoints = scored(rest);
+      const gap = round1(restPoints - points);
+      if (gap < minGap || points >= 50) continue;
+      const strength = gap * Math.sqrt(Math.min(gs.length, rest.length));
+      if (!bestOpp || strength > bestOpp.strength) {
+        bestOpp = { strength, node, choice, games: gs.length, points,
+                    restGames: rest.length, restPoints };
+      }
+    }
+  }
+  if (bestOpp) {
+    const prefixText = formatMoveSequence(bestOpp.node.prefix);
+    const label = moveLabel(bestOpp.choice, bestOpp.node.ply);
+    return {
+      kind: "opponent-move",
+      prefix: prefixText,
+      choice: label, choice_games: bestOpp.games,
+      choice_points: bestOpp.points,
+      alternative: null, alternative_games: bestOpp.restGames,
+      alternative_points: bestOpp.restPoints,
+      text: `After ${prefixText}, when they play ${label} you score ` +
+        `${bestOpp.points.toFixed(1)} points per 100 games (based on ` +
+        `${bestOpp.games} games), vs ${bestOpp.restPoints.toFixed(1)} ` +
+        `against everything else there (based on ${bestOpp.restGames} ` +
+        `games). Prepare one concrete answer to ${label} before your ` +
+        `next session — that is the branch that is costing you.`,
+    };
+  }
+  return null;
+}
+
 export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
   const groups = new Map();
   for (const g of games || []) {
@@ -509,8 +858,10 @@ export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
         .sort((a, b) => (b.end_time_ms ?? 0) - (a.end_time_ms ?? 0))
         .filter((g) => /^https?:\/\//.test(String(g.game_id || "")))
         .slice(0, 3).map((g) => g.game_id);
+      const specific = specificOpeningRepair(gs);
       return {
         name, games: b.n, wins: b.wins, draws: b.draws, losses: b.losses,
+        specific,
         pointsPer100: b.score_pct, likelyRange: [b.ci_low, b.ci_high],
         color, endings, sampleGames,
         advice: openingAdvice(name, color === "both colours" ? null : color),
@@ -523,7 +874,8 @@ export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
       };
     })
     .filter((r) => r.pointsPer100 < 50)
-    .sort((a, b) => a.pointsPer100 - b.pointsPer100 || b.games - a.games)
+    .sort((a, b) => (b.games * (50 - b.pointsPer100)) -
+                  (a.games * (50 - a.pointsPer100)))
     .slice(0, limit);
 }
 
@@ -548,7 +900,9 @@ export function weeklyActions(summary, repairs = [], principles = null) {
   }
   if (repairs.length) {
     actions.push({ id: "opening-repair",
-      text: `One opening repair: ${repairs[0].name}. Review the last five losses and repair the first position you didn't understand.`,
+      text: repairs[0].specific
+        ? `One opening repair: ${repairs[0].name}. ${repairs[0].specific.text}`
+        : `One opening repair: ${repairs[0].name}. Review the last five losses and repair the first position you didn't understand.`,
       why: repairs[0].whatIsHappening });
   }
   actions.push({ id: "starter-drills",
@@ -1575,7 +1929,7 @@ export function archetypeForSummary(summary, funStats = null) {
 }
 
 export function personalityShareText(archetype, funStats = null,
-                                     username = null) {
+                                     username = null, source = "chesscom") {
   const primary = archetype.primary;
   const secondary = archetype.secondary;
   let title = primary.title;
@@ -1593,7 +1947,10 @@ export function personalityShareText(archetype, funStats = null,
   };
   lines.push(...(funStats?.cards || []).slice(0, 3)
     .map((c) => `${glyph(c)} ${c.headline}`));
-  const link = SITE_URL + (username ? `?vs=${encodeURIComponent(username)}` : "");
+  const link = SITE_URL + (username
+    ? `?vs=${encodeURIComponent(username)}` +
+      (normalizeSource(source) === "lichess" ? "&src=lichess" : "")
+    : "");
   lines.push(`Compare yours — what's your warrior personality? ${link}`);
   lines.push("Blunder Atlas — your personal chess coach, trained on your own games.");
   return lines.join("\n");
@@ -1603,6 +1960,11 @@ export function comparePromptFromSearch(search) {
     const vs = new URLSearchParams(search || "").get("vs");
     return vs && /^[A-Za-z0-9][A-Za-z0-9_-]{2,24}$/.test(vs) ? vs : null;
   } catch { return null; }
+}
+export function compareSourceFromSearch(search) {
+  try {
+    return normalizeSource(new URLSearchParams(search || "").get("src"));
+  } catch { return "chesscom"; }
 }
 
 /* Share-card canvas (1080x1350 portrait: phone + social friendly).
@@ -1624,7 +1986,7 @@ export function wrapCanvasText(ctx, text, maxWidth) {
   return lines;
 }
 export function drawShareCard(canvas, archetype, funStats = null,
-                              username = null) {
+                              username = null, source = "chesscom") {
   const ctx = canvas.getContext("2d");
   const W = SHARE_CARD_WIDTH, H = SHARE_CARD_HEIGHT;
   canvas.width = W;
@@ -1747,7 +2109,8 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.fillStyle = accent;
   ctx.font = "700 32px system-ui, sans-serif";
   ctx.fillText(username
-    ? `msreekumar.github.io/blunder-atlas/?vs=${username}`
+    ? `msreekumar.github.io/blunder-atlas/?vs=${username}` +
+      (normalizeSource(source) === "lichess" ? "&src=lichess" : "")
     : "msreekumar.github.io/blunder-atlas", left, H - 132);
   return canvas;
 }
@@ -1805,7 +2168,8 @@ export function loadPrefs(storage) {
   const prefs = readVersioned(storage, STORAGE_KEYS.prefs, null);
   if (!prefs || typeof prefs.username !== "string") return null;
   return { username: prefs.username, months: prefs.months ?? 12,
-           tz: prefs.tz || "America/Los_Angeles" };
+           tz: prefs.tz || "America/Los_Angeles",
+           source: normalizeSource(prefs.source) };
 }
 export function savePrefs(storage, prefs) {
   try {
@@ -1815,16 +2179,22 @@ export function savePrefs(storage, prefs) {
   } catch { return false; }
 }
 
-export function analysisKey(username, months, tz) {
-  return [String(username || "").trim().toLowerCase(),
+export function analysisKey(username, months, tz, source = "chesscom") {
+  // Chess.com keeps the pre-v0.10 key format so saved reviews migrate
+  // in place; Lichess entries are namespaced by source.
+  const base = [String(username || "").trim().toLowerCase(),
           months == null ? "all" : String(months), tz].join("|");
+  return normalizeSource(source) === "lichess" ? `lichess|${base}` : base;
 }
 export function loadAnalyses(storage) {
   const data = readVersioned(storage, STORAGE_KEYS.analyses, null);
   if (!data || typeof data.entries !== "object" || !data.entries) return {};
-  // Drop malformed entries rather than trusting them.
-  return Object.fromEntries(Object.entries(data.entries).filter(([, e]) =>
-    e && typeof e.savedAt === "string" && e.summary?.sections?.overall?.[0]));
+  // Drop malformed entries rather than trusting them. Entries saved
+  // before v0.10 have no source: they are Chess.com by construction.
+  return Object.fromEntries(Object.entries(data.entries)
+    .filter(([, e]) =>
+      e && typeof e.savedAt === "string" && e.summary?.sections?.overall?.[0])
+    .map(([key, e]) => [key, { ...e, source: normalizeSource(e.source) }]));
 }
 export function latestAnalysis(storage) {
   const entries = Object.values(loadAnalyses(storage));
@@ -1847,7 +2217,8 @@ function pruneAnalyses(entries, keepKey) {
   return kept;
 }
 export function saveAnalysis(storage, entry) {
-  const key = analysisKey(entry.username, entry.months, entry.tz);
+  const key = analysisKey(entry.username, entry.months, entry.tz,
+                          entry.source);
   const entries = loadAnalyses(storage);
   const existing = entries[key];
   const stored = { ...entry };
@@ -1871,9 +2242,10 @@ export function saveAnalysis(storage, entry) {
     }
   }
 }
-export function removeAnalysis(storage, username, months, tz) {
+export function removeAnalysis(storage, username, months, tz,
+                               source = "chesscom") {
   const entries = loadAnalyses(storage);
-  delete entries[analysisKey(username, months, tz)];
+  delete entries[analysisKey(username, months, tz, source)];
   try {
     if (Object.keys(entries).length) {
       storageSet(storage, STORAGE_KEYS.analyses,
@@ -2086,6 +2458,81 @@ export async function fetchUserGames(
   return { games: unique, skipped };
 }
 
+
+/* Lichess fetch (v0.10): one serial NDJSON stream request. Anonymous
+   export is throttled by Lichess (about 20 games/second), so the cap
+   keeps a first review snappy; the cap is reported, never silent. */
+export async function fetchLichessGames(
+  username,
+  months = 12,
+  { onProgress = () => {}, fetchImpl = (...args) => fetch(...args),
+    now = new Date(), maxGames = MAX_LICHESS_GAMES } = {}
+) {
+  const user = String(username).trim().toLowerCase();
+  const params = new URLSearchParams({
+    rated: "true",
+    perfType: "bullet,blitz,rapid,classical",
+    clocks: "true", opening: "true", evals: "true",
+    accuracy: "true", pgnInJson: "true",
+    max: String(maxGames),
+    until: String(now.getTime()),
+  });
+  if (months != null) {
+    const since = new Date(now);
+    since.setMonth(since.getMonth() - months);
+    params.set("since", String(since.getTime()));
+  }
+  onProgress({ phase: "lichess", current: 0, total: 0,
+    label: `Fetching Lichess games for ${username}…` });
+  let resp;
+  try {
+    resp = await fetchImpl(
+      `${LICHESS_API_BASE}/games/user/${encodeURIComponent(user)}?${params}`,
+      { headers: { Accept: "application/x-ndjson" } });
+  } catch {
+    throw new DemoError("network",
+      "Could not reach the Lichess API from your browser. Check your " +
+      "connection and retry; the local app (blunder-atlas serve) " +
+      "does not depend on CORS.");
+  }
+  if (resp.status === 404) {
+    throw new DemoError("unknown-user",
+      `No Lichess player named '${username}' found.`);
+  }
+  if (resp.status === 429) {
+    throw new DemoError("rate-limited",
+      "Lichess rate-limited the request (429). Wait a minute and retry.");
+  }
+  if (!resp.ok) {
+    throw new DemoError("upstream",
+      `Lichess API request failed (${resp.status}). Try again shortly.`);
+  }
+  const text = await resp.text();
+  const { games, skipped } = parseLichessNdjson(text, username);
+  const seen = new Set();
+  const unique = [];
+  for (const g of games) {
+    const key = `${g.source}\0${g.game_id}`;
+    if (g.game_id && seen.has(key)) continue;
+    seen.add(key);
+    unique.push(g);
+  }
+  unique.sort((a, b) => (a.end_time_ms ?? -Infinity) - (b.end_time_ms ?? -Infinity));
+  if (!unique.length) {
+    throw new DemoError("no-games",
+      `No rated bullet/blitz/rapid/classical games found for ` +
+      `'${username}' on Lichess in that period.`);
+  }
+  return { games: unique, skipped,
+           capped: unique.length >= maxGames, cap: maxGames };
+}
+
+export async function fetchGamesForSource(source, username, months, opts = {}) {
+  return normalizeSource(source) === "lichess"
+    ? fetchLichessGames(username, months, opts)
+    : fetchUserGames(username, months, opts);
+}
+
 /* ------------------------------------------------------------------ */
 /* Browser UI (skipped under Node)                                     */
 /* ------------------------------------------------------------------ */
@@ -2195,7 +2642,7 @@ if (typeof document !== "undefined") {
       <ul class="principles">${items}</ul>
       <p class="note">${esc(principles.attribution)}</p>`;
   }
-  function coachCard(summary, principles = null) {
+  function coachCard(summary, principles = null, engine = null) {
     const c = coachSummary(summary);
     const chosenPrinciples = principles || selectPrinciples(summary);
     const strengths = c.strengths.length
@@ -2205,14 +2652,35 @@ if (typeof document !== "undefined") {
     const focus = c.focus
       ? `<div class="focus-box"><h3>${esc(c.focus.title)}</h3><p>${esc(c.focus.evidence)}</p><p>${esc(c.focus.action)}</p></div>`
       : "";
+    const engineBox = engine ? `<div class="focus-box engine-box">
+      <h3>♟ Engine snapshot (Lichess analysis)</h3>
+      <p>${esc(engine.label)}. Average move quality ` +
+      `${engine.acpl.toFixed(0)} (lower is better), ` +
+      `${engine.blunders_per_100.toFixed(1)} blunders and ` +
+      `${engine.mistakes_per_100.toFixed(1)} mistakes per 100 of your ` +
+      `moves, based on ${fmt(engine.player_moves)} moves. ` +
+      `By phase: opening ${engine.phases.opening.blunders_per_100 ?? "—"}, ` +
+      `middlegame ${engine.phases.middlegame.blunders_per_100 ?? "—"}, ` +
+      `endgame (move 35+) ${engine.phases.endgame.blunders_per_100 ?? "—"} ` +
+      `blunders per 100 moves (a blunder drops your winning chances ` +
+      `by 20+ points). This is the bonus Lichess gives us: ` +
+      `real engine numbers right in the browser, no local Stockfish ` +
+      `needed. It only covers games analyzed on Lichess, so treat it ` +
+      `as a snapshot of those, not every game.</p></div>` : "";
     return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
       <h2>${esc(c.headline)}</h2>
-      <h3 class="strengths-h">What's already working</h3>${strengths}${focus}${principlesHtml(chosenPrinciples)}</article>`;
+      <h3 class="strengths-h">What's already working</h3>${strengths}${focus}${engineBox}${principlesHtml(chosenPrinciples)}</article>`;
   }
 
+  function weekKey(summary) {
+    const user = String(summary.player || "").toLowerCase();
+    return normalizeSource(summary.source) === "lichess"
+      ? `blunder-atlas-week:lichess:${user}`
+      : `blunder-atlas-week:${user}`;
+  }
   function weekCard(summary, repairs, principles = null) {
     const actions = weeklyActions(summary, repairs, principles);
-    const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+    const key = weekKey(summary);
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch { saved = {}; }
     const items = actions.map((a) => `
@@ -2239,6 +2707,8 @@ if (typeof document !== "undefined") {
       <h3>${esc(r.name)}</h3>
       <p class="repair-score">${r.pointsPer100.toFixed(1)} points per 100 games</p>
       <p>${esc(r.whatIsHappening)}</p>
+      ${r.specific ? `<p class="specific-repair"><b>From your own games:</b>
+        ${esc(r.specific.text)}</p>` : ""}
       <p><b>One repair idea:</b> ${esc(r.advice)}</p>
       ${r.sampleGames.length ? `<p class="sample-links">Start with these losses: ` +
         r.sampleGames.map((url, i) =>
@@ -2384,10 +2854,10 @@ if (typeof document !== "undefined") {
       <button type="button" id="fun-share" class="secondary">Copy my piece personality</button>
       <p id="fun-share-status" class="note" aria-live="polite"></p></article>`;
   }
-  function wireFunShare(funStats, archetype = null, username = null) {
+  function wireFunShare(funStats, archetype = null, username = null, source = "chesscom") {
     $("fun-share")?.addEventListener("click", async () => {
       const text = archetype
-        ? personalityShareText(archetype, funStats, username)
+        ? personalityShareText(archetype, funStats, username, source)
         : funStats?.share_text || "";
       try {
         await navigator.clipboard.writeText(text);
@@ -2465,13 +2935,13 @@ if (typeof document !== "undefined") {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function wireShareCard(archetype, funStats, username) {
+  function wireShareCard(archetype, funStats, username, source = "chesscom") {
     const canvas = $("share-canvas");
     if (!canvas || !archetype?.primary) return;
-    try { drawShareCard(canvas, archetype, funStats, username); }
+    try { drawShareCard(canvas, archetype, funStats, username, source); }
     catch { /* preview is decorative; buttons report failures */ }
     const status = $("share-status");
-    const text = personalityShareText(archetype, funStats, username);
+    const text = personalityShareText(archetype, funStats, username, source);
     const filename = `blunder-atlas-${String(username || "warrior")
       .replace(/[^A-Za-z0-9_-]/g, "") || "warrior"}-personality.png`;
     $("share-card")?.addEventListener("click", async () => {
@@ -2544,21 +3014,25 @@ if (typeof document !== "undefined") {
     const archetype = options.archetype ||
       (games.length ? archetypeForGames(games, summary, funStats)
                     : archetypeForSummary(summary, funStats));
+    const engine = options.engine ||
+      (games.length ? lichessEngineSummary(games) : null);
     const period = summary.months ? `last ${summary.months} months` : "all history";
     $("dashboard").innerHTML = `
       <div class="dash-head">
         <h2>Welcome back, ${esc(summary.player)}</h2>
         <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
+          ${esc(sourceLabel(summary.source))}${summary.capped
+            ? ` · newest ${fmt(summary.cap)} games (cap)` : ""} ·
           times in ${esc(summary.timezone)}</span>
       </div>
       ${options.deltaHtml || ""}
-      ${coachCard(summary, principles)}
-      ${weekCard(summary, repairs, principles)}
-      ${funCard(funStats)}
+      ${coachCard(summary, principles, engine)}
       ${shareCardSection(archetype, funStats, summary.player,
                           options.compareVs || compareVs)}
-      ${openingRepairCards(repairs)}
+      ${funCard(funStats)}
       <div id="drills-slot">${drillCard()}</div>
+      ${openingRepairCards(repairs)}
+      ${weekCard(summary, repairs, principles)}
       ${accountabilityCard(summary, repairs, options.plan || null)}
       <details class="numbers">
         <summary>See the numbers behind this</summary>
@@ -2619,9 +3093,9 @@ if (typeof document !== "undefined") {
     $("dashboard").classList.remove("hidden");
     $("empty").classList.add("hidden");
     wireDrills();
-    wireFunShare(funStats, archetype, summary.player);
-    wireShareCard(archetype, funStats, summary.player);
-    const key = `blunder-atlas-week:${String(summary.player || "").toLowerCase()}`;
+    wireFunShare(funStats, archetype, summary.player, summary.source);
+    wireShareCard(archetype, funStats, summary.player, summary.source);
+    const key = weekKey(summary);
     document.querySelectorAll("[data-week-action]").forEach((box) => {
       box.addEventListener("change", () => {
         let saved = {};
@@ -2637,12 +3111,18 @@ if (typeof document !== "undefined") {
 
   const compareVs = typeof location !== "undefined"
     ? comparePromptFromSearch(location.search) : null;
+  const compareSource = typeof location !== "undefined"
+    ? compareSourceFromSearch(location.search) : "chesscom";
   function showComparePrompt() {
     const box = $("compare-prompt");
     if (!box || !compareVs) return;
     box.innerHTML = `<p>⚔️ <b>${esc(compareVs)}</b> shared their warrior
-      personality and wants yours. Enter your Chess.com username
-      above, meet your coach, then share your card back.</p>`;
+      personality and wants yours. Enter your
+      ${esc(sourceLabel(compareSource))} username above, meet your
+      coach, then share your card back.</p>`;
+    const sourceSelect = $("source");
+    if (sourceSelect) sourceSelect.value = compareSource;
+    syncSourceLabel();
     box.classList.remove("hidden");
   }
 
@@ -2684,11 +3164,12 @@ if (typeof document !== "undefined") {
       a server. Clearing browser data erases it.</p>`;
     banner.classList.remove("hidden");
     $("welcome-refresh").addEventListener("click", () => {
-      fillForm(entry.username, entry.months, entry.tz);
-      runAnalysis(entry.username, entry.months, entry.tz);
+      fillForm(entry.username, entry.months, entry.tz, entry.source);
+      runAnalysis(entry.username, entry.months, entry.tz, entry.source);
     });
     $("welcome-fresh").addEventListener("click", () => {
-      removeAnalysis(localStorage, entry.username, entry.months, entry.tz);
+      removeAnalysis(localStorage, entry.username, entry.months, entry.tz,
+                     entry.source);
       banner.classList.add("hidden");
       $("dashboard").classList.add("hidden");
       $("empty").classList.remove("hidden");
@@ -2696,7 +3177,18 @@ if (typeof document !== "undefined") {
     });
   }
 
-  function fillForm(username, months, tz) {
+  function syncSourceLabel() {
+    const source = normalizeSource($("source")?.value);
+    const label = $("username-label");
+    if (label) label.textContent = `${sourceLabel(source)} username`;
+    const input = $("username");
+    if (input) input.placeholder =
+      source === "lichess" ? "e.g. DrNykterstein" : "e.g. hikaru";
+  }
+  function fillForm(username, months, tz, source = "chesscom") {
+    const sourceSelect = $("source");
+    if (sourceSelect) sourceSelect.value = normalizeSource(source);
+    syncSourceLabel();
     $("username").value = username || "";
     $("months").value = months == null ? "" : String(months);
     const tzSelect = $("tz");
@@ -2704,24 +3196,25 @@ if (typeof document !== "undefined") {
     else tzSelect.value = "__local";
   }
 
-  async function runAnalysis(username, months, tz) {
+  async function runAnalysis(username, months, tz, source = "chesscom") {
     $("error").classList.add("hidden");
     if (!USERNAME_RE.test(username)) {
       $("error").textContent =
-        "Enter a valid Chess.com username (3–25 letters, digits, underscores or hyphens).";
+        `Enter a valid ${sourceLabel(source)} username (3–25 letters, digits, underscores or hyphens).`;
       $("error").classList.remove("hidden");
       return;
     }
-    savePrefs(localStorage, { username, months, tz });
+    savePrefs(localStorage, { username, months, tz, source });
     const status = $("status");
     const bar = $("progress-bar");
     const label = $("progress-label");
     status.classList.remove("hidden");
     bar.style.width = "4%";
-    label.textContent = `Fetching public archives for ${username}…`;
+    label.textContent = `Fetching public ${sourceLabel(source)} games for ${username}…`;
     $("submit").disabled = true;
     try {
-      const { games, skipped } = await fetchUserGames(username, months, {
+      const { games, skipped, capped, cap } =
+        await fetchGamesForSource(source, username, months, {
         onProgress: ({ current, total, label: text }) => {
           label.textContent = text;
           bar.style.width = total ? `${Math.round((current / total) * 100)}%` : "4%";
@@ -2733,6 +3226,9 @@ if (typeof document !== "undefined") {
       const summary = analyzeGames(games, { tzName: tz });
       summary.player = username;
       summary.months = months;
+      summary.source = normalizeSource(source);
+      summary.capped = Boolean(capped);
+      summary.cap = cap || null;
       summary.skipped_count = skipped.length;
       const repairs = openingRepairs(games);
       const plan = accountabilityPlan(summary, repairs);
@@ -2742,16 +3238,18 @@ if (typeof document !== "undefined") {
       await new Promise((resolve) => setTimeout(resolve, 30));
       const funStats = computeFunStats(games);
       const archetype = archetypeForGames(games, summary, funStats);
+      const engine = lichessEngineSummary(games);
       const saved = saveAnalysis(localStorage, {
-        username, months, tz, savedAt: new Date().toISOString(),
+        username, months, tz, source: summary.source,
+        savedAt: new Date().toISOString(),
         games: summary.games, summary, repairs, principles, funStats,
-        archetype,
+        archetype, engine,
         coach: { focus: coach.focus?.title || null,
                  target: plan.target, retestDate: plan.retestDate },
         plan,
       });
       render(summary, games, { repairs, plan, principles, funStats,
-        archetype, deltaHtml: deltaHtml(saved.entry) });
+        archetype, engine, deltaHtml: deltaHtml(saved.entry) });
       showWelcome(saved.ok ? saved.entry : null);
       if (!saved.ok) {
         $("welcome").innerHTML =
@@ -2766,7 +3264,7 @@ if (typeof document !== "undefined") {
         `${esc(err.message || "Something went wrong.")} ` +
         `<button type="button" id="retry">Retry</button>`;
       $("error").classList.remove("hidden");
-      $("retry").addEventListener("click", () => runAnalysis(username, months, tz));
+      $("retry").addEventListener("click", () => runAnalysis(username, months, tz, source));
     } finally {
       status.classList.add("hidden");
       $("submit").disabled = false;
@@ -2781,7 +3279,7 @@ if (typeof document !== "undefined") {
     const tz = $("tz").value === "__local"
       ? Intl.DateTimeFormat().resolvedOptions().timeZone
       : $("tz").value;
-    runAnalysis(username, months, tz);
+    runAnalysis(username, months, tz, normalizeSource($("source")?.value));
   }
 
   function wireSavedDataControls() {
@@ -2820,21 +3318,25 @@ if (typeof document !== "undefined") {
 
   function restoreSaved() {
     const prefs = loadPrefs(localStorage);
-    if (prefs) fillForm(prefs.username, prefs.months, prefs.tz);
+    if (prefs) fillForm(prefs.username, prefs.months, prefs.tz, prefs.source);
     const entry = latestAnalysis(localStorage);
     if (entry) {
-      fillForm(entry.username, entry.months, entry.tz);
+      entry.summary.source = normalizeSource(entry.source);
+      fillForm(entry.username, entry.months, entry.tz, entry.source);
       render(entry.summary, [], { repairs: entry.repairs || [],
         plan: entry.plan || null,
         principles: entry.principles || null,
         funStats: entry.funStats || null,
         archetype: entry.archetype || null,
+        engine: entry.engine || null,
         deltaHtml: deltaHtml(entry) });
       showWelcome(entry);
     }
   }
 
   $("analyze-form").addEventListener("submit", analyze);
+  $("source")?.addEventListener("change", syncSourceLabel);
+  syncSourceLabel();
   globalThis.__blunderAtlasReady = true;
   wireSavedDataControls();
   showComparePrompt();

@@ -68,12 +68,32 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.9.3 (warrior archetype + quick-share personality card; hosted demo is Layer 0, engine/drills/space local)
+## Status: v0.10.0 (Lichess on the demo with engine snapshot; specific opening repairs)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Lichess on the hosted demo (v0.10)**: platform toggle
+  (Chess.com | Lichess) on the demo; Lichess games stream in as
+  NDJSON from the public API (rated bullet/blitz/rapid/classical,
+  newest 5,000 max, cap stated on the page) and feed the same coach,
+  archetype, fun stats, drills and repairs. Games computer-analyzed
+  on Lichess carry per-move engine evals, so the coach card gains a
+  labelled **engine snapshot** — average move quality, blunders/
+  mistakes per 100 moves, phase split — with its coverage stated
+  (shown only with 20+ analyzed games). Saved reviews, prefs, week
+  checklist and share/compare links are source-aware
+  (`?vs=name&src=lichess`); pre-v0.10 saves migrate as Chess.com.
+- **Specific opening repairs (v0.10)**: repair cards mine your own
+  games for the recurring branch that costs you — "After 1.d4 e5
+  2.dxe5, when they play 2...d6 you score 25.0 points per 100
+  (based on 18 games)…" — or a move you choose that scores badly
+  next to an alternative you also play, sample-gated with the
+  family-level advice as fallback. Page order now leads with coach,
+  archetype/share, fun stats and drills; "Your week" sits after
+  opening repairs (friend feedback: it was being skipped).
 
 - **Warrior archetype + share card (v0.9)**: how you fight, named
   kindly from your own numbers — The Relentless Attacker, The
