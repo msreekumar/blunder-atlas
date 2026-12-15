@@ -2111,6 +2111,7 @@ if (typeof document !== "undefined") {
   }
 
   $("analyze-form").addEventListener("submit", analyze);
+  globalThis.__blunderAtlasReady = true;
   wireSavedDataControls();
   restoreSaved();
 }
