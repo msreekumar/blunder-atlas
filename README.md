@@ -68,12 +68,25 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.10.0 (Lichess on the demo with engine snapshot; specific opening repairs)
+## Status: v0.11.0 (piece-stats deepening: favorite child, bishop colour, trade quality)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Piece-stats deepening (v0.11)**: threatened-piece outcomes
+  (moved away / defended / captured next / ignored and survived)
+  with the headline comparison bishop vs knight — equal value, so
+  the save-rate gap reveals the true favorite child, not the
+  value-trivial queen/rook ranking (full table in the details);
+  given-away-while-undefended shares; light- vs dark-squared
+  bishop moves/captures/survival and bishop-pair keep rate; trade
+  quality from recapture chains (balance overall and by
+  ahead/level/behind, bishops taken by knights/pawns) with a
+  rule-based, number-cited Smirnov-inspired tip — "if you trade,
+  make sure you are paid". JS/Python parity identical on 4,090
+  real games.
 
 - **Lichess on the hosted demo (v0.10)**: platform toggle
   (Chess.com | Lichess) on the demo; Lichess games stream in as

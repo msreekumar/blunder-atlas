@@ -211,6 +211,20 @@
   repairs ranked by points impact; "Your week" moved below drills
   and repairs per friend feedback
 
+## v0.11 — Piece-stats deepening (shipped)
+- Threatened-piece save outcomes per piece type; headline card is
+  bishop vs knight active save rate ("favorite child") because
+  equal value makes it a true preference signal — queen/rook rates
+  stay in the details; given-away-while-undefended share per piece
+- Light vs dark bishop split (moves, captures, mates, threats,
+  original survival) + bishop-pair keep rate at move 20
+- Trade quality from same-square recapture chains: net material
+  overall and for player-initiated trades by ahead/level/behind,
+  bishops captured by knight/pawn (active-bishop heuristic
+  labelled); sample-gated Smirnov-inspired tip, kind and cited
+- JS/Python parity identical on Manu's 4,090 games (all fields,
+  cards, share text)
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

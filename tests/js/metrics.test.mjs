@@ -40,6 +40,7 @@ import {
   savedAnalysisStatus,
   selectPrinciples,
   computeFunStats,
+  pieceCoachingTip,
   extractSanMoves,
   computeArchetype,
   computeAxes,
@@ -934,4 +935,92 @@ test("storage: source keying, legacy migration, share/compare source", () => {
                /\?vs=Hero&src=lichess/);
   assert.doesNotMatch(personalityShareText(archetype, null, "Hero"),
                       /src=/);
+});
+
+test("computeFunStats v0.11: threats, bishop colour, trades (parity)", () => {
+  const moved = computeFunStats([funGame(SCHOLARS)]);
+  assert.equal(moved.threats.queen.moved_away, 1);
+  assert.equal(moved.threats.queen.active_save_pct, 100);
+  assert.equal(moved.bishops.light.moves, 1);
+  assert.equal(moved.bishop_preference.colour, "light");
+  assert.equal(moved.bishop_preference.striking, false);
+  assert.equal(moved.bodyguard_piece, null);
+
+  const captured = computeFunStats([funGame(
+    "1. e4 e5 2. Qh5 Nc6 3. Nf3 Nf6 4. d3 Nxh5 *", { result: "D" })]);
+  assert.equal(captured.threats.queen.captured_next, 1);
+  assert.equal(captured.threats.queen.survival_pct, 0);
+  assert.equal(captured.given_away_undefended_share.queen, 100);
+
+  const defended = computeFunStats([funGame(
+    "1. e4 e5 2. Qh5 Nf6 3. g4 *", { result: "D" })]);
+  assert.equal(defended.threats.queen.defended, 1);
+
+  const ignored = computeFunStats([funGame(
+    "1. e4 e5 2. Qh5 Nf6 3. d3 d6 *", { result: "D" })]);
+  assert.equal(ignored.threats.queen.ignored_survived, 1);
+  assert.equal(ignored.threats.queen.active_save_pct, 0);
+  assert.equal(ignored.threats.queen.survival_pct, 100);
+
+  const many = computeFunStats(
+    Array.from({ length: 30 }, () => funGame(SCHOLARS)));
+  assert.equal(many.bodyguard_piece.piece, "queen");
+  assert.equal(many.bodyguard_piece.threats, 30);
+  assert.ok(many.cards.some((c) => c.id === "bodyguard"));
+
+  const dark = computeFunStats([funGame(
+    "1. d4 d5 2. Bg5 Nf6 *", { result: "D" })]);
+  assert.equal(dark.bishops.dark.moves, 1);
+  assert.equal(dark.bishop_preference.colour, "dark");
+
+  const level = computeFunStats([funGame(
+    "1. e4 d5 2. exd5 Qxd5 *", { result: "D" })]);
+  assert.equal(level.trades.trades, 1);
+  assert.equal(level.trades.net_material, 0);
+  assert.equal(level.trades.by_state.level.trades, 1);
+
+  const bad = computeFunStats([funGame(
+    "1. e4 e5 2. Bc4 d6 3. Bxf7+ Kxf7 *", { result: "D" })]);
+  assert.equal(bad.trades.net_material, -2);
+  assert.equal(bad.trades.avg_net_per_trade, -2);
+  assert.equal(bad.bishops.light.given_away, 1);
+  assert.equal(bad.given_away_undefended_share.bishop, 100);
+
+  const ahead = computeFunStats([funGame(
+    "1. e4 d5 2. exd5 c6 3. dxc6 Nxc6 *", { result: "D" })]);
+  assert.equal(ahead.trades.by_state.ahead.trades, 1);
+
+  const pawn = computeFunStats([funGame(
+    "1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. Bc4 b5 5. Nf3 bxc4 *",
+    { result: "D" })]);
+  assert.equal(pawn.trades.bishop_captured_by_knight_pawn, 1);
+  assert.equal(pawn.threats.bishop.captured_next, 1);
+
+  assert.equal(pieceCoachingTip({ trades: 5 }), null);
+  const neg = pieceCoachingTip({ trades: 25, net_material: -10,
+    material_captured: 50, material_lost: 60,
+    avg_net_per_trade: -0.4, bishop_captured_by_knight_pawn: 12,
+    bishop_captured_by_knight_pawn_pct: 60 });
+  assert.equal(neg.id, "trade_paid");
+  assert.match(neg.headline, /make sure you are paid/);
+  assert.match(neg.detail, /Smirnov/);
+  assert.equal(pieceCoachingTip({ trades: 25, net_material: 10,
+    material_captured: 60, material_lost: 50,
+    avg_net_per_trade: 0.4, bishop_captured_by_knight_pawn: 0,
+    bishop_captured_by_knight_pawn_pct: 0 }).id, "trade_paid_well");
+});
+
+test("computeFunStats v0.11: favorite child bishop vs knight", () => {
+  const knightSaved = "1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. d4 Nf6 5. Nf3 c6 6. Bc4 b5 7. Bb3 b4 8. Ne2 *";
+  const bishopPawn = "1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. Bc4 b5 5. Nf3 bxc4 *";
+  const s = computeFunStats([
+    ...Array.from({ length: 30 }, () => funGame(knightSaved, { result: "D" })),
+    ...Array.from({ length: 30 }, () => funGame(bishopPawn, { result: "D" })),
+  ]);
+  assert.equal(s.minor_piece_preference.favorite, "knight");
+  assert.equal(s.minor_piece_preference.knight.active_save_pct, 100);
+  assert.equal(s.minor_piece_preference.bishop.active_save_pct, 50);
+  const card = s.cards.find((c) => c.id === "favorite-child");
+  assert.match(card.headline, /favorite child/);
+  assert.match(card.detail, /worth the same/);
 });

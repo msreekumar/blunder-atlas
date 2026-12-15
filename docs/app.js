@@ -1313,10 +1313,149 @@ function funResolveSan(board, san, turn, epSquare) {
   return candidates.length === 1 ? candidates[0] : null;
 }
 
+/* v0.11 piece-stats deepening — mirrors funstats.py definitions:
+   threats/saves (bodyguard ranking), given-away-undefended share,
+   light vs dark bishop, trade sequences + Smirnov-inspired tip.
+   Threatened = attacked and (undefended, cheapest attacker worth
+   less than the piece, or attackers outnumber defenders); outcomes
+   moved away / defended-or-threat-removed / captured next move /
+   ignored and survived. A trade is a run of consecutive captures
+   landing on the same square, length 2+. */
+const FUN_VALUES = { pawn: 1, knight: 3, bishop: 3, rook: 5,
+                     queen: 9, king: 0 };
+const FUN_THREAT_PIECES = ["knight", "bishop", "rook", "queen"];
+const round2 = (v) => v == null ? null : Math.round(v * 100) / 100;
+const funSquareColour = (sq) =>
+  (funFile(sq) + funRank(sq)) % 2 === 0 ? "dark" : "light";
+function funAttackers(board, square, color) {
+  const out = [];
+  for (let from = 0; from < 64; from++) {
+    const piece = board[from];
+    if (piece && piece.color === color &&
+        funAttacksSquare(board, from, square)) out.push(piece);
+  }
+  return out;
+}
+function funBishopMobility(board, square) {
+  let n = 0;
+  for (let target = 0; target < 64; target++) {
+    if (funAttacksSquare(board, square, target)) n += 1;
+  }
+  return n;
+}
+function funMaterialBalance(board, player) {
+  let total = 0;
+  for (const piece of board) {
+    if (!piece) continue;
+    const value = FUN_VALUES[FUN_PIECE_NAMES[piece.type]];
+    total += piece.color === player ? value : -value;
+  }
+  return total;
+}
+const emptyThreatRow = () => ({ threats: 0, moved_away: 0,
+  defended: 0, captured_next: 0, ignored_survived: 0 });
+const emptyBishopRow = () => ({ moves: 0, captures_by: 0,
+  given_away: 0, mates_by: 0, threats: 0, active_saves: 0,
+  captured_next: 0, original_survived: 0 });
+
+export function mergeFunTrades(totals, captures) {
+  for (const event of captures) {
+    if (!event.by_player && event.captured === "bishop") {
+      totals.bishop_captures_total += 1;
+      if (event.capturer === "knight" || event.capturer === "pawn") {
+        totals.bishop_captured_by_knight_pawn += 1;
+        if (event.bishop_active) {
+          totals.active_bishop_captured_by_knight_pawn += 1;
+        }
+      }
+    }
+  }
+  const sequences = [];
+  for (const event of captures) {
+    const last = sequences[sequences.length - 1];
+    if (last && event.ply === last[last.length - 1].ply + 1 &&
+        event.square === last[last.length - 1].square) {
+      last.push(event);
+    } else sequences.push([event]);
+  }
+  for (const sequence of sequences) {
+    if (sequence.length < 2) continue;
+    const capturedValue = sequence.filter((e) => e.by_player)
+      .reduce((sum, e) => sum + FUN_VALUES[e.captured], 0);
+    const lostValue = sequence.filter((e) => !e.by_player)
+      .reduce((sum, e) => sum + FUN_VALUES[e.captured], 0);
+    const net = capturedValue - lostValue;
+    totals.trades += 1;
+    totals.material_captured += capturedValue;
+    totals.material_lost += lostValue;
+    totals.net_material += net;
+    if (net > 0) totals.sequences_won += 1;
+    else if (net < 0) totals.sequences_lost += 1;
+    else totals.sequences_level += 1;
+    const first = sequence[0];
+    if (first.by_player) {
+      totals.initiated_by_player += 1;
+      const state = first.material_before > 0 ? "ahead"
+        : first.material_before < 0 ? "behind" : "level";
+      totals.by_state[state].trades += 1;
+      totals.by_state[state].net_material += net;
+    } else totals.initiated_by_opponent += 1;
+  }
+}
+
+export function pieceCoachingTip(trades) {
+  const count = trades?.trades || 0;
+  if (count < 20) return null;
+  const net = trades.net_material;
+  const avg = trades.avg_net_per_trade != null
+    ? trades.avg_net_per_trade : round2(net / count);
+  const bishopShare = trades.bishop_captured_by_knight_pawn_pct;
+  const bishopCount = trades.bishop_captured_by_knight_pawn || 0;
+  const fmtN = (x) => Number(x).toLocaleString("en-US");
+  const signed = (x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`;
+  const base = `Across ${fmtN(count)} trades (recapture chains on one square) you captured ${fmtN(trades.material_captured)} points of material and lost ${fmtN(trades.material_lost)}`;
+  const attribution = "Thinking habit inspired by GM Igor Smirnov's approach, paraphrased in our own words.";
+  if (avg <= -0.2 || (net < 0 && bishopShare != null &&
+      bishopShare >= 40 && bishopCount >= 20)) {
+    let detail = `${base} — a net of ${net} points (${signed(avg)} per trade).`;
+    if (bishopShare != null && bishopCount) {
+      detail += ` Your bishop was taken by a knight or pawn ${fmtN(bishopCount)} times (${Math.round(bishopShare)}% of bishop captures).`;
+    }
+    detail += ` Before your next trade, ask what you are being paid: a better piece, a weakness, a tempo — if the answer is nothing, keep the piece. ${attribution}`;
+    return { id: "trade_paid",
+             headline: "If you trade, make sure you are paid",
+             detail, based_on_trades: count };
+  }
+  if (avg >= 0.2) {
+    return { id: "trade_paid_well",
+      headline: "You make them pay for trades",
+      detail: `${base} — a net of ${net >= 0 ? "+" : ""}${net} points (${signed(avg)} per trade). That is the Smirnov-inspired habit working: when you trade, you are being paid. Keep asking the question before each one. ${attribution}`,
+      based_on_trades: count };
+  }
+  return { id: "trade_even",
+    headline: "Your trades are roughly even",
+    detail: `${base} — a net of ${net >= 0 ? "+" : ""}${net} points (${signed(avg)} per trade), close to break-even. The next level is asking, before each trade, what you are being paid beyond the material: a weakness, a tempo, their best piece gone. ${attribution}`,
+    based_on_trades: count };
+}
+
 export function computeFunStats(games) {
   const moved = {}, capturesBy = {}, givenAway = {}, matesBy = {},
-        protectedCounts = {}, promotionsTo = {};
-  const bump = (obj, key) => { obj[key] = (obj[key] || 0) + 1; };
+        protectedCounts = {}, promotionsTo = {}, givenUndefended = {};
+  const threats = Object.fromEntries(
+    FUN_THREAT_PIECES.map((n) => [n, emptyThreatRow()]));
+  const bishops = { light: emptyBishopRow(), dark: emptyBishopRow() };
+  const bishopPair = { intact_at_move20: 0,
+    games_reached_move20: 0, intact_at_end: 0 };
+  const tradeTotals = { trades: 0, initiated_by_player: 0,
+    initiated_by_opponent: 0, material_captured: 0,
+    material_lost: 0, net_material: 0, sequences_won: 0,
+    sequences_lost: 0, sequences_level: 0,
+    bishop_captured_by_knight_pawn: 0,
+    active_bishop_captured_by_knight_pawn: 0,
+    bishop_captures_total: 0,
+    by_state: { ahead: { trades: 0, net_material: 0 },
+                level: { trades: 0, net_material: 0 },
+                behind: { trades: 0, net_material: 0 } } };
   let parsed = 0, skipped = 0, promotionGames = 0;
   const queenFirst = [], kingMovesInWins = [], firstCaptures = [];
   let queenOutBy10 = 0, queenSurvived = 0, kingMaxDistance = 0;
@@ -1327,45 +1466,85 @@ export function computeFunStats(games) {
     if (!sans.length) { skipped += 1; continue; }
     let board = initialFunBoard();
     const player = game.color === "white" ? "w" : "b";
+    const opponent = player === "w" ? "b" : "w";
     const queenHome = player === "w" ? funSq(3, 0) : funSq(3, 7);
     const kingHome = player === "w" ? funSq(4, 0) : funSq(4, 7);
     const queenId = board[queenHome]?.id;
+    const bishopHomes = player === "w"
+      ? [funSq(2, 0), funSq(5, 0)] : [funSq(2, 7), funSq(5, 7)];
+    const originalBishops = {};
+    for (const sq of bishopHomes) {
+      if (board[sq]) originalBishops[funSquareColour(sq)] = board[sq].id;
+    }
     let epSquare = null, legal = true, queenFirstMove = null;
     let kingMoves = 0, gamePromotions = 0, firstCapture = null;
     // Per-game tallies merge only if the whole game resolves, so a
-    // skipped game never half-counts (mirrors the Python skip rule
-    // for the aggregates it reports; Python counts parsed games the
-    // same way).
+    // skipped game never half-counts (mirrors the Python rule).
     const local = { moved: {}, capturesBy: {}, givenAway: {},
-                    matesBy: {}, protectedCounts: {}, promotionsTo: {} };
+      givenUndefended: {}, matesBy: {}, protectedCounts: {},
+      promotionsTo: {},
+      threats: Object.fromEntries(
+        FUN_THREAT_PIECES.map((n) => [n, emptyThreatRow()])),
+      bishops: { light: emptyBishopRow(), dark: emptyBishopRow() },
+      kingMaxDistance: 0, bishopPairAtMove20: null, captures: [] };
     const lbump = (obj, key) => { obj[key] = (obj[key] || 0) + 1; };
+    let pendingThreats = [];
     for (let ply = 0; ply < sans.length; ply++) {
       const turn = ply % 2 === 0 ? "w" : "b";
       const move = funResolveSan(board, sans[ply], turn, epSquare);
       if (!move) { legal = false; break; }
       const piece = board[move.from];
       const pieceName = FUN_PIECE_NAMES[piece.type];
-      let captured = board[move.to];
-      if (move.enPassant) {
-        captured = board[funSq(funFile(move.to), funRank(move.from))];
-      }
+      const captureSquare = move.enPassant
+        ? funSq(funFile(move.to), funRank(move.from)) : move.to;
+      const captured = board[captureSquare] && move.capture
+        ? board[captureSquare] : null;
       const fullmove = Math.floor(ply / 2) + 1;
       if (turn === player) {
+        const turnThreats = [];
         for (let sq = 0; sq < 64; sq++) {
           const own = board[sq];
           if (!own || own.color !== player ||
               own.type === "k" || own.type === "p") continue;
-          if (funIsAttacked(board, sq, player === "w" ? "b" : "w") &&
-              funIsAttacked(board, sq, player)) {
+          const attackers = funAttackers(board, sq, opponent);
+          if (!attackers.length) continue;
+          const defenders = funAttackers(board, sq, player);
+          if (defenders.length) {
             lbump(local.protectedCounts, FUN_PIECE_NAMES[own.type]);
           }
+          const ownName = FUN_PIECE_NAMES[own.type];
+          const cheapest = Math.min(...attackers.map(
+            (a) => FUN_VALUES[FUN_PIECE_NAMES[a.type]]));
+          if (!defenders.length ||
+              cheapest < FUN_VALUES[ownName] ||
+              attackers.length > defenders.length) {
+            turnThreats.push({ id: own.id, piece: ownName,
+              square: sq, defenders_before: defenders.length,
+              bishop_colour: own.type === "b"
+                ? funSquareColour(sq) : null });
+          }
         }
+        pendingThreats = turnThreats;
       }
-      if (captured && !firstCapture) {
-        firstCapture = { move: fullmove, byPlayer: turn === player };
+      if (captured) {
+        local.captures.push({ ply, by_player: turn === player,
+          captured: FUN_PIECE_NAMES[captured.type],
+          capturer: pieceName, square: move.to,
+          material_before: funMaterialBalance(board, player),
+          bishop_active: captured.type === "b" &&
+            captured.color === player &&
+            funBishopMobility(board, captureSquare) >= 5 });
+        if (!firstCapture) {
+          firstCapture = { move: fullmove, byPlayer: turn === player };
+        }
       }
       if (turn === player) {
         lbump(local.moved, pieceName);
+        if (piece.type === "b") {
+          const colour = funSquareColour(move.from);
+          local.bishops[colour].moves += 1;
+          if (captured) local.bishops[colour].captures_by += 1;
+        }
         if (captured) lbump(local.capturesBy, pieceName);
         if (piece.type === "q" && piece.id === queenId &&
             queenFirstMove === null) queenFirstMove = fullmove;
@@ -1375,34 +1554,120 @@ export function computeFunStats(games) {
           lbump(local.promotionsTo, FUN_PIECE_NAMES[move.promotion]);
         }
       } else if (captured && captured.color === player) {
-        lbump(local.givenAway, FUN_PIECE_NAMES[captured.type]);
+        const capturedName = FUN_PIECE_NAMES[captured.type];
+        lbump(local.givenAway, capturedName);
+        if (!funAttackers(board, captureSquare, player).length) {
+          lbump(local.givenUndefended, capturedName);
+        }
+        if (captured.type === "b") {
+          local.bishops[funSquareColour(captureSquare)]
+            .given_away += 1;
+        }
       }
+      const castledRookId = move.castle
+        ? board[funSq(move.castle === "K" ? 7 : 0,
+                      piece.color === "w" ? 0 : 7)]?.id
+        : null;
       board = funApply(board, move);
       epSquare = move.double
         ? funSq(funFile(move.from), (funRank(move.from) + funRank(move.to)) / 2)
         : null;
       if (turn === player) {
-        if (/[#]$/.test(sans[ply])) lbump(local.matesBy, pieceName);
+        if (/[#]$/.test(sans[ply])) {
+          lbump(local.matesBy, pieceName);
+          if (piece.type === "b") {
+            local.bishops[funSquareColour(move.to)].mates_by += 1;
+          }
+        }
         const kingSq = board.findIndex(
           (p) => p && p.type === "k" && p.color === player);
         if (kingSq >= 0) {
-          kingMaxDistance = Math.max(kingMaxDistance,
+          local.kingMaxDistance = Math.max(local.kingMaxDistance,
             Math.abs(funFile(kingSq) - funFile(kingHome)),
             Math.abs(funRank(kingSq) - funRank(kingHome)));
         }
+        if (fullmove === 20 && local.bishopPairAtMove20 === null) {
+          local.bishopPairAtMove20 = Object.values(originalBishops)
+            .every((id) => board.some((p) => p && p.id === id));
+        }
+        const stillPending = [];
+        for (const threat of pendingThreats) {
+          const row = local.threats[threat.piece];
+          row.threats += 1;
+          const bishopRow = threat.bishop_colour
+            ? local.bishops[threat.bishop_colour] : null;
+          if (bishopRow) bishopRow.threats += 1;
+          if (threat.id === piece.id || threat.id === castledRookId) {
+            row.moved_away += 1;
+            if (bishopRow) bishopRow.active_saves += 1;
+            continue;
+          }
+          const squareNow = board.findIndex(
+            (p) => p && p.id === threat.id);
+          if (squareNow < 0) { row.ignored_survived += 1; continue; }
+          const defendersAfter =
+            funAttackers(board, squareNow, player).length;
+          const attackersAfter =
+            funAttackers(board, squareNow, opponent).length;
+          if (defendersAfter > threat.defenders_before ||
+              attackersAfter === 0) {
+            row.defended += 1;
+            if (bishopRow) bishopRow.active_saves += 1;
+          } else stillPending.push(threat);
+        }
+        pendingThreats = stillPending;
+      } else {
+        for (const threat of pendingThreats) {
+          const row = local.threats[threat.piece];
+          const bishopRow = threat.bishop_colour
+            ? local.bishops[threat.bishop_colour] : null;
+          if (captured && captured.id === threat.id) {
+            row.captured_next += 1;
+            if (bishopRow) bishopRow.captured_next += 1;
+          } else row.ignored_survived += 1;
+        }
+        pendingThreats = [];
       }
     }
     if (!legal) { skipped += 1; continue; }
+    for (const threat of pendingThreats) {
+      local.threats[threat.piece].ignored_survived += 1;
+    }
     parsed += 1;
     for (const [target, source] of [
       [moved, local.moved], [capturesBy, local.capturesBy],
-      [givenAway, local.givenAway], [matesBy, local.matesBy],
+      [givenAway, local.givenAway],
+      [givenUndefended, local.givenUndefended],
+      [matesBy, local.matesBy],
       [protectedCounts, local.protectedCounts],
       [promotionsTo, local.promotionsTo]]) {
       for (const [k, v] of Object.entries(source)) {
         target[k] = (target[k] || 0) + v;
       }
     }
+    for (const name of FUN_THREAT_PIECES) {
+      for (const [k, v] of Object.entries(local.threats[name])) {
+        threats[name][k] += v;
+      }
+    }
+    for (const colour of ["light", "dark"]) {
+      for (const [k, v] of Object.entries(local.bishops[colour])) {
+        bishops[colour][k] += v;
+      }
+      if (board.some((p) => p && p.id === originalBishops[colour])) {
+        bishops[colour].original_survived += 1;
+      }
+    }
+    if (Object.values(originalBishops)
+        .every((id) => board.some((p) => p && p.id === id))) {
+      bishopPair.intact_at_end += 1;
+    }
+    if (local.bishopPairAtMove20 !== null) {
+      bishopPair.games_reached_move20 += 1;
+      if (local.bishopPairAtMove20) bishopPair.intact_at_move20 += 1;
+    }
+    mergeFunTrades(tradeTotals, local.captures);
+    kingMaxDistance = Math.max(kingMaxDistance, local.kingMaxDistance);
     if (queenFirstMove !== null) {
       queenFirst.push(queenFirstMove);
       if (queenFirstMove <= 10) queenOutBy10 += 1;
@@ -1426,11 +1691,86 @@ export function computeFunStats(games) {
   const avg = (xs) => xs.length
     ? round1(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
   const pctOf = (n, d) => d ? round1((100 * n) / d) : null;
+  const threatStats = {};
+  for (const name of FUN_THREAT_PIECES) {
+    const row = { ...threats[name] };
+    row.active_save_pct = pctOf(
+      row.moved_away + row.defended, row.threats);
+    row.survival_pct = pctOf(
+      row.threats - row.captured_next, row.threats);
+    threatStats[name] = row;
+  }
+  const eligible = FUN_THREAT_PIECES
+    .filter((n) => threatStats[n].threats >= 30);
+  let bodyguard = null, leastSaved = null;
+  if (eligible.length) {
+    const best = eligible.slice().sort((a, b) =>
+      threatStats[b].active_save_pct - threatStats[a].active_save_pct ||
+      (a < b ? 1 : -1))[0];
+    bodyguard = { piece: best, ...threatStats[best] };
+    const worst = eligible.slice().sort((a, b) =>
+      threatStats[a].survival_pct - threatStats[b].survival_pct ||
+      (a < b ? 1 : -1))[0];
+    leastSaved = { piece: worst, ...threatStats[worst] };
+  }
+  let minorPreference = null;
+  if (["bishop", "knight"].every(
+      (name) => threatStats[name].threats >= 30)) {
+    const bRow = threatStats.bishop, kRow = threatStats.knight;
+    const gap = round1(bRow.active_save_pct - kRow.active_save_pct);
+    minorPreference = {
+      bishop: { ...bRow, given_away_undefended_share: pctOf(
+        givenUndefended.bishop || 0, givenAway.bishop || 0) },
+      knight: { ...kRow, given_away_undefended_share: pctOf(
+        givenUndefended.knight || 0, givenAway.knight || 0) },
+      favorite: gap > 0 ? "bishop" : gap < 0 ? "knight" : null,
+      active_save_gap_pp: gap,
+    };
+  }
+  const bishopStats = {};
+  for (const colour of ["light", "dark"]) {
+    const row = { ...bishops[colour] };
+    row.original_survival_pct = pctOf(row.original_survived, parsed);
+    row.active_save_pct = pctOf(row.active_saves, row.threats);
+    bishopStats[colour] = row;
+  }
+  const bishopMoves = bishopStats.light.moves + bishopStats.dark.moves;
+  let preference = null;
+  if (bishopMoves) {
+    const colour = ["light", "dark"].sort((a, b) =>
+      bishopStats[b].moves - bishopStats[a].moves ||
+      (a < b ? 1 : -1))[0];
+    const share = pctOf(bishopStats[colour].moves, bishopMoves);
+    preference = { colour, moves: bishopStats[colour].moves,
+      total_bishop_moves: bishopMoves, share_pct: share,
+      striking: bishopMoves >= 50 && share >= 55 };
+  }
+  const bishopPairStats = { ...bishopPair,
+    intact_at_move20_pct: pctOf(bishopPair.intact_at_move20,
+                                bishopPair.games_reached_move20),
+    intact_at_end_pct: pctOf(bishopPair.intact_at_end, parsed),
+    games: parsed };
+  const trades = { ...tradeTotals,
+    by_state: Object.fromEntries(Object.entries(tradeTotals.by_state)
+      .map(([state, row]) => [state, { ...row,
+        avg_net_per_trade: row.trades
+          ? round2(row.net_material / row.trades) : null }])) };
+  trades.avg_net_per_trade = trades.trades
+    ? round2(trades.net_material / trades.trades) : null;
+  trades.bishop_captured_by_knight_pawn_pct = pctOf(
+    trades.bishop_captured_by_knight_pawn,
+    trades.bishop_captures_total);
+  const tip = pieceCoachingTip(trades);
+  trades.tip = tip;
   const stats = {
     games: parsed,
     games_parsed: parsed,
     games_skipped: skipped,
     moved, captures_by: capturesBy, given_away: givenAway,
+    given_away_undefended: givenUndefended,
+    given_away_undefended_share: Object.fromEntries(
+      Object.entries(givenAway).map(([name, count]) =>
+        [name, pctOf(givenUndefended[name] || 0, count)])),
     mates_by: matesBy, protected: protectedCounts,
     promotions_to: promotionsTo,
     promotions: Object.values(promotionsTo).reduce((a, b) => a + b, 0),
@@ -1440,6 +1780,15 @@ export function computeFunStats(games) {
     rescue_piece: top(matesBy) || top(capturesBy),
     rescue_basis: Object.keys(matesBy).length ? "checkmates" : "captures",
     most_protected: top(protectedCounts, ["king", "pawn"]),
+    threats: threatStats,
+    bodyguard_piece: bodyguard,
+    least_saved_piece: leastSaved,
+    minor_piece_preference: minorPreference,
+    bishops: bishopStats,
+    bishop_preference: preference,
+    bishop_pair: bishopPairStats,
+    trades,
+    piece_coaching_tip: tip,
     queen: {
       avg_first_move: avg(queenFirst),
       moved_games: queenFirst.length,
@@ -1475,17 +1824,61 @@ export function funCards(stats) {
     `Your ${fav.piece} is your favorite piece`,
     `You moved it ${fmtN(fav.count)} times across ${fmtN(n)} games (pawns excluded — they'd win every time).`);
   const given = stats.most_given_away;
-  if (given) add("given-away", "Most given away",
-    `Your ${given.piece} is the piece you give away most`,
-    `Opponents captured it ${fmtN(given.count)} times in ${fmtN(n)} games. No shame — now you know which piece to run the en-prise check for. (Pawns: ${fmtN(stats.given_away.pawn || 0)}, they don't count, they're pawns.)`);
+  if (given) {
+    const undefended = stats.given_away_undefended_share?.[given.piece];
+    add("given-away", "Most given away",
+      `Your ${given.piece} is the piece you give away most`,
+      `Opponents captured it ${fmtN(given.count)} times in ${fmtN(n)} games.${undefended != null ? ` ${Math.round(undefended)}% of those captures found it with no defender at all.` : ""} No shame — now you know which piece to run the en-prise check for. (Pawns: ${fmtN(stats.given_away.pawn || 0)}, they don't count, they're pawns.)`);
+  }
   const rescue = stats.rescue_piece;
   if (rescue) add("rescue", "Rescue piece",
     `Your ${rescue.piece} comes to the rescue`,
     `It ${stats.rescue_basis === "checkmates" ? "delivered checkmate" : "made the capture"} ${fmtN(rescue.count)} times across ${fmtN(n)} games — your finisher.`);
+  const minor = stats.minor_piece_preference;
+  if (minor) {
+    // Equal value (3 each): preference, not value-trivial saving.
+    const b = minor.bishop, k = minor.knight;
+    const headline = minor.favorite === "bishop"
+      ? `You save your bishop ${Math.round(b.active_save_pct)}% under threat but your knight only ${Math.round(k.active_save_pct)}% — we know who the favorite child is`
+      : minor.favorite === "knight"
+      ? `You save your knight ${Math.round(k.active_save_pct)}% under threat but your bishop only ${Math.round(b.active_save_pct)}% — we know who the favorite child is`
+      : "Your bishop and knight get equal bodyguard duty";
+    add("favorite-child", "Favorite child", headline,
+      `Bishop and knight are worth the same, so this is preference, not value: threatened ${fmtN(b.threats)} vs ${fmtN(k.threats)} times across ${fmtN(n)} games, actively saved ${Math.round(b.active_save_pct)}% vs ${Math.round(k.active_save_pct)}%, surviving the next move ${Math.round(b.survival_pct)}% vs ${Math.round(k.survival_pct)}%. Given away with no defender: bishop ${b.given_away_undefended_share != null ? `${Math.round(b.given_away_undefended_share)}% of its captures` : "never captured"}, knight ${k.given_away_undefended_share != null ? `${Math.round(k.given_away_undefended_share)}%` : "never captured"}. (Queen and rook save rates are in the details — of course you save those, they're worth more.)`);
+  } else if (stats.bodyguard_piece) {
+    const bodyguard = stats.bodyguard_piece;
+    add("bodyguard", "Bodyguard piece",
+      `You protect your ${bodyguard.piece} like family`,
+      `When it was threatened (${fmtN(bodyguard.threats)} times across ${fmtN(n)} games) you moved it or added a defender ${Math.round(bodyguard.active_save_pct)}% of the time, and it survived the next move ${Math.round(bodyguard.survival_pct)}% of the time — your most-guarded piece by choice, not just by habit.`);
+  }
+  const preference = stats.bishop_preference;
+  const bishops = stats.bishops || {};
+  if (preference?.striking) {
+    const colour = preference.colour;
+    const other = colour === "light" ? "dark" : "light";
+    add("bishop-colour", "Bishop preference",
+      `You're a ${colour}-squared bishop person`,
+      `You moved your ${colour}-squared bishop ${fmtN(preference.moves)} times (${Math.round(preference.share_pct)}% of ${fmtN(preference.total_bishop_moves)} bishop moves) across ${fmtN(n)} games, and the original survives ${Math.round(bishops[colour].original_survival_pct)}% of games vs ${Math.round(bishops[other].original_survival_pct)}% for its partner. One bishop does the travelling; make sure the other gets a job too.`);
+  }
   const prot = stats.most_protected;
   if (prot) add("protected", "Most protected",
     `Your army rallies around your ${prot.piece}`,
     `At the start of your turns, it was attacked and defended ${fmtN(prot.count)} times in ${fmtN(n)} games — the piece you refuse to lose.`);
+  if (preference && !preference.striking &&
+      preference.total_bishop_moves >= 50) {
+    add("bishop-colour", "Bishop preference",
+      "Your bishops share the work",
+      `${Math.round(preference.share_pct)}% of your ${fmtN(preference.total_bishop_moves)} bishop moves are the ${preference.colour}-squared bishop across ${fmtN(n)} games — close to even, both bishops employed.`);
+  }
+  const pair = stats.bishop_pair || {};
+  if (pair.games_reached_move20 >= 30 &&
+      pair.intact_at_move20_pct != null) {
+    add("bishop-pair", "Bishop pair",
+      `You keep both bishops to move 20 in ${Math.round(pair.intact_at_move20_pct)}% of games`,
+      `Based on ${fmtN(pair.games_reached_move20)} games that reached your 20th move. The pair is a long-term asset — trading one away should buy something concrete.`);
+  }
+  const tip = stats.piece_coaching_tip;
+  if (tip) add("trade-tip", "Piece coaching", tip.headline, tip.detail);
   const queen = stats.queen || {};
   if (queen.avg_first_move != null) add("queen", "Queen adventures",
     `Your queen joins the party around move ${Math.round(queen.avg_first_move)}`,
@@ -2849,6 +3242,7 @@ if (typeof document !== "undefined") {
       protect and win with. Smile, then run the en-prise check for the
       one you give away.</p>
       <div class="fun-grid">${cards}</div>
+      ${funStats.piece_coaching_tip ? `<p class="note">♟ <b>Piece coaching:</b> ${esc(funStats.piece_coaching_tip.headline)} — ${esc(funStats.piece_coaching_tip.detail)}</p>` : ""}
       <p class="note">Based on ${fmt(funStats.games_parsed)} games with
       readable scoresheets${funStats.games_skipped ? ` (${fmt(funStats.games_skipped)} skipped)` : ""}.</p>
       <button type="button" id="fun-share" class="secondary">Copy my piece personality</button>

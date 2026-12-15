@@ -140,3 +140,112 @@ def test_protected_piece_positive():
     # defended by the d2 knight at the start of White's turn.
     assert s["protected"] == {"bishop": 1}
     assert s["most_protected"] == {"piece": "bishop", "count": 1}
+
+
+# --- v0.11: threats/saves, bishop colour, trades (parity fixtures) ---
+
+QUEEN_CAPTURED = "1. e4 e5 2. Qh5 Nc6 3. Nf3 Nf6 4. d3 Nxh5 *"
+QUEEN_DEFENDED = "1. e4 e5 2. Qh5 Nf6 3. g4 *"
+QUEEN_IGNORED = "1. e4 e5 2. Qh5 Nf6 3. d3 d6 *"
+DARK_BISHOP = "1. d4 d5 2. Bg5 Nf6 *"
+TRADE_LEVEL = "1. e4 d5 2. exd5 Qxd5 *"
+BAD_TRADE = "1. e4 e5 2. Bc4 d6 3. Bxf7+ Kxf7 *"
+BISHOP_TO_PAWN = ("1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. Bc4 b5 "
+                  "5. Nf3 bxc4 *")
+AHEAD_TRADE = "1. e4 d5 2. exd5 c6 3. dxc6 Nxc6 *"
+
+
+def test_threat_outcomes_all_four():
+    moved = compute_fun_stats([_game(SCHOLARS)])
+    assert moved["threats"]["queen"]["moved_away"] == 1
+    assert moved["threats"]["queen"]["active_save_pct"] == 100.0
+    captured = compute_fun_stats([_game(QUEEN_CAPTURED, result="D")])
+    assert captured["threats"]["queen"]["captured_next"] == 1
+    assert captured["threats"]["queen"]["survival_pct"] == 0.0
+    assert captured["given_away_undefended_share"]["queen"] == 100.0
+    defended = compute_fun_stats([_game(QUEEN_DEFENDED, result="D")])
+    assert defended["threats"]["queen"]["defended"] == 1
+    ignored = compute_fun_stats([_game(QUEEN_IGNORED, result="D")])
+    assert ignored["threats"]["queen"]["ignored_survived"] == 1
+    assert ignored["threats"]["queen"]["active_save_pct"] == 0.0
+    assert ignored["threats"]["queen"]["survival_pct"] == 100.0
+
+
+def test_bodyguard_gate_and_ranking():
+    one = compute_fun_stats([_game(SCHOLARS)])
+    assert one["bodyguard_piece"] is None  # under 30 threats
+    many = compute_fun_stats([_game(SCHOLARS)] * 30)
+    assert many["bodyguard_piece"]["piece"] == "queen"
+    assert many["bodyguard_piece"]["threats"] == 30
+    assert many["bodyguard_piece"]["active_save_pct"] == 100.0
+    assert any(c["id"] == "bodyguard" for c in many["cards"])
+
+
+def test_bishop_colour_split():
+    light = compute_fun_stats([_game(SCHOLARS)])
+    assert light["bishops"]["light"]["moves"] == 1
+    assert light["bishops"]["dark"]["moves"] == 0
+    assert light["bishop_preference"]["colour"] == "light"
+    assert light["bishop_preference"]["striking"] is False
+    dark = compute_fun_stats([_game(DARK_BISHOP, result="D")])
+    assert dark["bishops"]["dark"]["moves"] == 1
+    assert dark["bishop_preference"]["colour"] == "dark"
+    assert dark["bishops"]["dark"]["original_survival_pct"] == 100.0
+
+
+def test_trade_sequences_and_states():
+    level = compute_fun_stats([_game(TRADE_LEVEL, result="D")])
+    assert level["trades"]["trades"] == 1
+    assert level["trades"]["net_material"] == 0
+    assert level["trades"]["by_state"]["level"]["trades"] == 1
+    bad = compute_fun_stats([_game(BAD_TRADE, result="D")])
+    assert bad["trades"]["trades"] == 1
+    assert bad["trades"]["net_material"] == -2
+    assert bad["trades"]["avg_net_per_trade"] == -2.0
+    assert bad["bishops"]["light"]["given_away"] == 1
+    assert bad["given_away_undefended_share"]["bishop"] == 100.0
+    ahead = compute_fun_stats([_game(AHEAD_TRADE, result="D")])
+    assert ahead["trades"]["by_state"]["ahead"]["trades"] == 1
+    pawn = compute_fun_stats([_game(BISHOP_TO_PAWN, result="D")])
+    assert pawn["trades"]["bishop_captured_by_knight_pawn"] == 1
+    assert pawn["trades"]["bishop_captures_total"] == 1
+    assert pawn["threats"]["bishop"]["captured_next"] == 1
+
+
+def test_piece_coaching_tip_rules():
+    from blunder_atlas.funstats import piece_coaching_tip
+    assert piece_coaching_tip({"trades": 5}) is None
+    neg = piece_coaching_tip({
+        "trades": 25, "net_material": -10, "material_captured": 50,
+        "material_lost": 60, "avg_net_per_trade": -0.4,
+        "bishop_captured_by_knight_pawn": 12,
+        "bishop_captured_by_knight_pawn_pct": 60.0})
+    assert neg["id"] == "trade_paid"
+    assert "make sure you are paid" in neg["headline"]
+    assert "Smirnov" in neg["detail"]
+    pos = piece_coaching_tip({
+        "trades": 25, "net_material": 10, "material_captured": 60,
+        "material_lost": 50, "avg_net_per_trade": 0.4,
+        "bishop_captured_by_knight_pawn": 0,
+        "bishop_captured_by_knight_pawn_pct": 0.0})
+    assert pos["id"] == "trade_paid_well"
+    even = piece_coaching_tip({
+        "trades": 25, "net_material": 0, "material_captured": 50,
+        "material_lost": 50, "avg_net_per_trade": 0.0,
+        "bishop_captured_by_knight_pawn": 0,
+        "bishop_captured_by_knight_pawn_pct": None})
+    assert even["id"] == "trade_even"
+
+
+def test_favorite_child_bishop_vs_knight():
+    knight_saved = ("1. e4 d5 2. exd5 Qxd5 3. Nc3 Qa5 4. d4 Nf6 "
+                    "5. Nf3 c6 6. Bc4 b5 7. Bb3 b4 8. Ne2 *")
+    s = compute_fun_stats([_game(knight_saved, result="D")] * 30
+                          + [_game(BISHOP_TO_PAWN, result="D")] * 30)
+    minor = s["minor_piece_preference"]
+    assert minor["favorite"] == "knight"
+    assert minor["knight"]["active_save_pct"] == 100.0
+    assert minor["bishop"]["active_save_pct"] == 50.0
+    card = next(c for c in s["cards"] if c["id"] == "favorite-child")
+    assert "favorite child" in card["headline"]
+    assert "worth the same" in card["detail"]
