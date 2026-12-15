@@ -1646,12 +1646,12 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.lineWidth = 4;
   ctx.strokeRect(36, 36, W - 72, H - 72);
   const left = 84, width = W - left * 2;
-  let y = 150;
+  let y = 128;
   ctx.textAlign = "left";
   ctx.fillStyle = accent;
   ctx.font = "700 34px system-ui, sans-serif";
   ctx.fillText("♞ BLUNDER ATLAS · WARRIOR PERSONALITY", left, y);
-  y += 92;
+  y += 76;
   ctx.fillStyle = ink;
   ctx.font = "800 44px system-ui, sans-serif";
   ctx.fillText(username ? `@${username}` : "My chess personality",
@@ -1660,32 +1660,32 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.fillStyle = muted;
   ctx.font = "400 32px system-ui, sans-serif";
   ctx.fillText(`based on ${archFmt(archetype.games)} games`, left, y + 34);
-  y += 118;
-  ctx.font = "96px system-ui, sans-serif";
-  ctx.fillText(archetype.primary.glyph, left, y + 84);
+  y += 96;
+  ctx.font = "80px system-ui, sans-serif";
+  ctx.fillText(archetype.primary.glyph, left, y + 70);
   ctx.fillStyle = ink;
-  ctx.font = "800 66px system-ui, sans-serif";
+  ctx.font = "800 60px system-ui, sans-serif";
   const titleLines = wrapCanvasText(
     ctx, archetype.primary.title, width - 140);
   titleLines.forEach((text, i) => {
-    ctx.fillText(text, left + 140, y + 44 + i * 74);
+    ctx.fillText(text, left + 140, y + 40 + i * 68);
   });
-  y += Math.max(120, titleLines.length * 74 + 30);
+  y += Math.max(104, titleLines.length * 68 + 24);
   if (archetype.secondary) {
     ctx.fillStyle = green;
     ctx.font = "700 36px system-ui, sans-serif";
     ctx.fillText(`with a streak of ${archetype.secondary.title}`,
                  left, y);
-    y += 52;
+    y += 46;
   }
   ctx.fillStyle = muted;
   ctx.font = "400 34px system-ui, sans-serif";
   for (const text of wrapCanvasText(
       ctx, archetype.primary.tagline, width)) {
     ctx.fillText(text, left, y);
-    y += 44;
+    y += 42;
   }
-  y += 26;
+  y += 18;
   // Axis bars.
   for (const axisId of Object.keys(AXIS_LABELS)) {
     const axis = archetype.axes?.[axisId];
@@ -1710,20 +1710,20 @@ export function drawShareCard(canvas, archetype, funStats = null,
     ctx.fillStyle = ink;
     ctx.font = "800 34px system-ui, sans-serif";
     ctx.fillText(String(axis.score), barX + barW + 22, y + 30);
-    y += 58;
+    y += 54;
   }
-  y += 22;
+  y += 16;
   ctx.strokeStyle = line;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(left, y);
   ctx.lineTo(left + width, y);
   ctx.stroke();
-  y += 58;
+  y += 48;
   ctx.fillStyle = accent;
   ctx.font = "700 32px system-ui, sans-serif";
   ctx.fillText("MY PIECE PERSONALITY", left, y);
-  y += 52;
+  y += 48;
   ctx.fillStyle = ink;
   ctx.font = "400 34px system-ui, sans-serif";
   const glyph = (card) => {
@@ -1738,7 +1738,7 @@ export function drawShareCard(canvas, archetype, funStats = null,
       text = text.slice(0, -2).trimEnd() + "…";
     }
     ctx.fillText(text, left, y);
-    y += 54;
+    y += 50;
   }
   ctx.fillStyle = muted;
   ctx.font = "400 30px system-ui, sans-serif";
