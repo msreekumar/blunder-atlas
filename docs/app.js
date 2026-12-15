@@ -1661,8 +1661,8 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.font = "400 32px system-ui, sans-serif";
   ctx.fillText(`based on ${archFmt(archetype.games)} games`, left, y + 34);
   y += 96;
-  ctx.font = "80px system-ui, sans-serif";
-  ctx.fillText(archetype.primary.glyph, left, y + 70);
+  ctx.font = "64px system-ui, sans-serif";
+  ctx.fillText(archetype.primary.glyph, left, y + 56);
   ctx.fillStyle = ink;
   ctx.font = "800 60px system-ui, sans-serif";
   const titleLines = wrapCanvasText(
@@ -1675,7 +1675,7 @@ export function drawShareCard(canvas, archetype, funStats = null,
     ctx.fillStyle = green;
     ctx.font = "700 36px system-ui, sans-serif";
     ctx.fillText(`with a streak of ${archetype.secondary.title}`,
-                 left, y);
+                 left + 140, y);
     y += 46;
   }
   ctx.fillStyle = muted;
