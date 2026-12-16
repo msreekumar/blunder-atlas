@@ -143,7 +143,14 @@ function coachSummary(summary) {
     strengths.push({ title: `Your ${bestDay.label} chess is genuinely strong`,
       evidence: `${bestDay.score_pct.toFixed(1)} points per 100 games in that window — about ${Math.abs(bestDay.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${bestDay.n.toLocaleString("en-US")} games.` });
   }
-  const openings = (s.by_opening || []).filter((r) => r.n >= 50);
+  const acc = summary.mean_player_accuracy;
+  if (acc != null && (summary.accuracy_games || 0) >= 50 && acc >= 80) {
+    strengths.push({ title: acc >= 85 ? "Your move quality is elite"
+      : "Your move quality is a strength",
+      evidence: `Average accuracy ${acc.toFixed(1)} across ${summary.accuracy_games.toLocaleString("en-US")} games reporting it.` });
+  }
+  const openings = (s.by_opening || []).filter((r) => r.n >= 50 &&
+    !/^(undefined|unknown|none|null|n\/?a|other|misc)/i.test(r.label));
   if (openings.length) {
     const best = openings.reduce((a, b) => (b.score_pct > a.score_pct ? b : a));
     if (best.score_pct >= 55) {
@@ -159,8 +166,11 @@ function coachSummary(summary) {
   let focus = null;
   const actions = [];
   if (dayparts.length) {
-    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
-    if (worst.residual_pp <= -1 && bestDay) {
+    const base = overall?.residual_pp ?? 0;
+    const worst = dayparts.reduce((a, b) =>
+      ((base - b.residual_pp) * b.n > (base - a.residual_pp) * a.n ? b : a));
+    if (base - worst.residual_pp >= 1.5 &&
+        (base - worst.residual_pp) * worst.n / 100 >= 3 && bestDay) {
       focus = { title: `One focus: protect your ${worst.label} window`,
         evidence: `In that window you score about ${Math.abs(worst.residual_pp).toFixed(0)} fewer points per 100 games than the ratings predicted (based on ${worst.n.toLocaleString("en-US")} games), while ${bestDay.label} is your best chess. Same player, different hour.`,
         action: "Put your rated games in your strong window where you can, and give the weak window a hard stop. Small rule, real points." };
@@ -168,9 +178,11 @@ function coachSummary(summary) {
     }
   }
   if (!focus && openings.length) {
-    const worst = (s.by_opening || []).filter((r) => r.n >= 30)
+    const worst = (s.by_opening || []).filter((r) => r.n >= 30 &&
+        !/^(undefined|unknown|none|null|n\/?a|other|misc)/i.test(r.label))
       .reduce((a, b) => (a && a.score_pct < b.score_pct ? a : b), null);
-    if (worst && worst.score_pct < 45) {
+    if (worst && (worst.score_pct < 50 ||
+        (worst.residual_pp ?? 0) <= -5)) {
       focus = { title: `One focus: repair ${worst.label}`,
         evidence: `${worst.score_pct.toFixed(1)} points per 100 games there, based on ${worst.n.toLocaleString("en-US")} games. One line, one idea to fix — not a whole repertoire.`,
         action: "Look at your last five losses in it. Find the first position you didn't understand. Repair that one idea." };

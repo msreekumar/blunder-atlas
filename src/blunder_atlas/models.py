@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -29,3 +30,15 @@ class Game:
     @property
     def score(self) -> float:
         return {"W": 1.0, "D": 0.5, "L": 0.0}[self.result]
+
+
+_PLACEHOLDER_OPENING = re.compile(
+    r"^(undefined|unknown|none|null|n/?a|other|misc(ellaneous)?|"
+    r"unclassified)\b", re.IGNORECASE)
+
+
+def is_placeholder_opening(name: str | None) -> bool:
+    """Placeholder opening names from source APIs (Chess.com literally
+    returns "Undefined") are not openings: never name them in coach
+    text, repairs, archetype signals or tables (v0.13 audit fix)."""
+    return not name or bool(_PLACEHOLDER_OPENING.match(name.strip()))

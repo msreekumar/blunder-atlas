@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from datetime import timezone
 from zoneinfo import ZoneInfo
 
-from .models import Game
+from .models import Game, is_placeholder_opening
 
 Z95 = 1.959964
 SMALL_SAMPLE = 30
@@ -190,7 +190,8 @@ def analyze(
         "by_color": group_by(games, lambda g: g.color, order=["white", "black"]),
         "by_time_class": group_by(games, lambda g: g.time_class),
         "by_opening": group_by(
-            games, lambda g: g.opening, min_n=min_opening,
+            games, lambda g: None if is_placeholder_opening(g.opening)
+            else g.opening, min_n=min_opening,
             small_sample=min_opening,
         ),
         "by_opponent_rating": group_by(

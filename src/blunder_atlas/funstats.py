@@ -806,6 +806,74 @@ def piece_coaching_tip(trades: dict) -> dict | None:
             "based_on_trades": count}
 
 
+
+def card_distinctiveness(stats: dict, card: dict) -> float:
+    """How unusual this card's value is vs documented typical anchors
+    (v0.13 audit: knight-given-away / army-rallies / trades-even are
+    near-universal and sink unless the margin is large). Anchors are
+    judgment calls from the 7-profile audit, not percentiles.
+    Mirrors docs/app.js cardDistinctiveness exactly."""
+    n = stats.get("games_parsed") or 1
+
+    def margin(obj):
+        vals = sorted((v for k, v in (obj or {}).items()
+                       if k != "pawn"), reverse=True)
+        return (100 * (vals[0] - vals[1]) / vals[0]
+                if len(vals) > 1 and vals[0] else 0.0)
+
+    cid = card["id"]
+    if cid == "favorite":
+        return margin(stats.get("moved")) + (
+            15 if (stats.get("favorite_piece") or {}).get("piece")
+            != "knight" else 0)
+    if cid == "given-away":
+        piece = (stats.get("most_given_away") or {}).get("piece")
+        undef = (stats.get("given_away_undefended_share")
+                 or {}).get(piece)
+        return (margin(stats.get("given_away"))
+                + (15 if piece != "knight" else 0)
+                + (abs(undef - 40) / 2 if undef is not None else 0))
+    if cid == "rescue":
+        rescue = stats.get("rescue_piece") or {}
+        return (abs(100 * rescue.get("count", 0) / n - 6) * 2
+                + (20 if rescue.get("piece") != "queen" else 0))
+    if cid == "favorite-child":
+        return abs((stats.get("minor_piece_preference") or {})
+                   .get("active_save_gap_pp") or 0) * 3
+    if cid == "bodyguard":
+        return max(0.0, ((stats.get("bodyguard_piece") or {})
+                         .get("active_save_pct") or 70) - 70)
+    if cid == "bishop-colour":
+        pref = stats.get("bishop_preference") or {}
+        return (pref.get("share_pct", 50) - 50) * 3 \
+            if pref.get("striking") else 4.0
+    if cid == "protected":
+        return 25.0 if (stats.get("most_protected") or {}) \
+            .get("piece") != "knight" else 6.0
+    if cid == "bishop-pair":
+        return abs(((stats.get("bishop_pair") or {})
+                    .get("intact_at_move20_pct") or 30) - 30)
+    if cid == "trade-tip":
+        return 5.0 if (stats.get("piece_coaching_tip") or {}) \
+            .get("id") == "trade_even" else 35.0
+    if cid == "queen":
+        queen = stats.get("queen") or {}
+        return (abs((queen.get("avg_first_move") or 12.5) - 12.5) * 4
+                + abs((queen.get("out_by_move_10_pct") or 35) - 35) / 2)
+    if cid == "king":
+        king = stats.get("king") or {}
+        return (abs((king.get("avg_moves_in_wins") or 3.5) - 3.5) * 10
+                + (10 if (king.get("max_distance_from_home") or 7) < 7
+                   else 0))
+    if cid == "pawns":
+        return abs(100 * (stats.get("promotions") or 0) / n - 8) * 2
+    if cid == "first-capture":
+        first = stats.get("first_capture") or {}
+        return (abs((first.get("player_first_pct") or 45) - 45)
+                + abs((first.get("avg_move") or 6.5) - 6.5) * 5)
+    return 10.0
+
+
 def fun_cards(stats: dict) -> list[dict]:
     """Shareable, kind, number-cited cards from the aggregates."""
     n = stats["games_parsed"]
@@ -979,7 +1047,12 @@ def fun_cards(stats: dict) -> list[dict]:
             f"First capture lands around move {first['avg_move']:.0f}",
             f"You make it {first['player_first_pct']:.0f}% of the "
             f"time, based on {first['games']:,} games with a capture.")
-    return cards
+    for card in cards:
+        card["distinctiveness"] = round(
+            card_distinctiveness(stats, card), 1)
+    return [card for _, card in sorted(
+        enumerate(cards),
+        key=lambda pair: (-pair[1]["distinctiveness"], pair[0]))]
 
 
 def share_text(stats: dict) -> str:

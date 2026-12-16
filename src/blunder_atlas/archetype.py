@@ -28,6 +28,7 @@ from collections import Counter
 from urllib.parse import quote
 
 from .funstats import PIECE_GLYPHS
+from .models import is_placeholder_opening
 from .metrics import analyze, daypart
 from .models import Game
 
@@ -238,7 +239,9 @@ def signals_from_games(games: list[Game],
     win_moves = [g.move_count for g in wins if g.move_count]
     short_wins = sum(1 for m in win_moves if m <= 25)
     long_games = sum(1 for m in move_counts if m >= 40)
-    openings = Counter(g.opening for g in games if g.opening)
+    openings = Counter(g.opening for g in games
+                       if g.opening
+                       and not is_placeholder_opening(g.opening))
     named = sum(openings.values())
     effective = None
     if named:
@@ -541,17 +544,17 @@ def compute_archetype(signals: dict) -> dict:
         (c["score"] for c in axes["patience"]["components"]
          if c["id"] == "long_games"), score["patience"])
     candidates = []  # (strength, id)
-    if score["aggression"] >= 60:
+    if score["aggression"] >= 58:
         candidates.append((float(score["aggression"]),
                            "relentless_attacker"))
-    if score["patience"] >= 58 and \
-            0.55 * score["patience"] + 0.45 * score["resilience"] >= 62:
+    if score["patience"] >= 55 and \
+            0.55 * score["patience"] + 0.45 * score["resilience"] >= 60:
         candidates.append((round(0.55 * score["patience"]
                                  + 0.45 * score["resilience"], 1),
                            "fortress"))
-    if score["precision"] >= 65:
+    if score["precision"] >= 70:
         candidates.append((float(score["precision"]), "surgeon"))
-    if score["resilience"] >= 68:
+    if score["resilience"] >= 65:
         candidates.append((float(score["resilience"]),
                            "comeback_artist"))
     if (s.get("night_share") or 0) >= 55 \
@@ -559,13 +562,13 @@ def compute_archetype(signals: dict) -> dict:
         candidates.append((round(0.85 * s["night_share"]
                                  + 0.15 * score["resilience"], 1),
                            "night_owl_warrior"))
-    if 0.6 * score["patience"] + 0.4 * long_component >= 62 \
+    if 0.6 * score["patience"] + 0.4 * long_component >= 58 \
             and (s.get("long_game_share") or 0) >= 40 \
             and (s.get("promotions_per_100") or 0) >= 6.5:
         candidates.append((round(0.6 * score["patience"]
                                  + 0.4 * long_component, 1),
                            "endgame_grinder"))
-    if score["chaos"] >= 63:
+    if score["chaos"] >= 68:
         candidates.append((float(score["chaos"]), "chaos_merchant"))
     # Deterministic: strength desc, then fixed archetype order.
     order = list(ARCHETYPES)

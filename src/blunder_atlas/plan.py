@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from .models import is_placeholder_opening
 from .principles import select_principles
 
 MOTIF_LABELS = {
@@ -208,14 +209,26 @@ def generate_plan(layer0: dict | None, engine: dict | None,
         })
 
     # --- opening repairs (Layer-0, n>=30, clearly leaking) -----------
-    openings = [r for r in _rows(layer0, "by_opening") if r["n"] >= 30]
+    openings = [r for r in _rows(layer0, "by_opening")
+                if r["n"] >= 30
+                and not is_placeholder_opening(r["label"])]
+    overall_residual = ((_rows(layer0, "overall") or [{}])[0]
+                        .get("residual_pp") or 0)
+
+    def _repair_impact(r):
+        excess = (overall_residual - r["residual_pp"]
+                  if r.get("residual_pp") is not None else 0)
+        return r["n"] * max(50 - r["score_pct"], excess) / 100
+
+    # Residual-based gate (v0.13): strong players get repairs for
+    # openings below their own standard, not only raw <50 leaks.
     leaking = sorted(
         [r for r in openings
-         if r["score_pct"] < 48 or (r.get("residual_pp") is not None
-                                    and r["residual_pp"] < -3)],
-        key=lambda r: (r.get("residual_pp")
-                       if r.get("residual_pp") is not None
-                       else r["score_pct"] - 50))
+         if r["score_pct"] < 50 or (r.get("residual_pp") is not None
+                                    and r["residual_pp"] <= -5
+                                    and overall_residual
+                                    - r["residual_pp"] >= 4)],
+        key=_repair_impact, reverse=True)
     for r in leaking[:3]:
         plan["opening_repairs"].append({
             "opening": r["label"],

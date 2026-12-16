@@ -236,6 +236,18 @@
   re-render/restore with the old observer disconnected; Warrior
   entry omitted when no archetype; Numbers opens the details
 
+## v0.13 — Specificity pass (shipped)
+- 7-profile audit (reports/specificity-audit-2026-12-16.md): evidence
+  tailored, story converged (~49% digit-bearing sentences, template
+  overlap up to 0.948). Fixes: "Undefined" opening filter;
+  impact-ranked focus across categories with runner-up; residual-
+  based repairs; accuracy/absolute strengths; personality cards
+  ranked by distinctiveness vs documented anchors; archetype
+  calibration (Chaos 63→68, Surgeon 65→70, rarer labels eased,
+  Night-Owl anchor preserved); drills ordered by principle/focus;
+  progress v2 (previous focus/target/axes, emerging/resolved
+  leaks, strength retained/lost, overlap labelled)
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

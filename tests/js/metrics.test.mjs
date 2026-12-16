@@ -630,7 +630,7 @@ test("archetype: attacker/fortress/surgeon/night-owl parity fixtures", () => {
   const cases = [
     [ATTACKER, "relentless_attacker", null,
      { aggression: 90, resilience: 59, precision: 45, patience: 11, chaos: 60 }],
-    [FORTRESS, "fortress", null,
+    [FORTRESS, "fortress", "comeback_artist",
      { aggression: 16, resilience: 67, precision: 57, patience: 90, chaos: 35 }],
     [SURGEON, "surgeon", null,
      { aggression: 41, resilience: 60, precision: 92, patience: 47, chaos: 46 }],
@@ -1071,4 +1071,131 @@ test("sectionNavHtml: links, one aria-current, availability filter", () => {
       .filter((id) => id !== "section-warrior"));
   assert.doesNotMatch(noWarrior, /section-warrior/);
   assert.match(noWarrior, /data-section-link="section-coach" class="active"/);
+});
+
+/* v0.13 specificity pass */
+import { isPlaceholderOpening, focusCandidates, orderStarterDrills,
+         cardDistinctiveness } from "../../docs/app.js";
+
+function specSummaryFixture({ overall, dayparts = [], openings = [],
+                          colors = [], timeClasses = [], after = [],
+                          terminations = [], accuracy = null,
+                          accuracyGames = 0 }) {
+  const row = (label, n, score, residual) => ({
+    label, n, wins: Math.round(n * score / 100), draws: 0,
+    losses: n - Math.round(n * score / 100), score_pct: score,
+    expected_pct: residual == null ? null : score - residual,
+    residual_pp: residual, ci_low: score - 5, ci_high: score + 5,
+    small_sample: n < 30 });
+  return { games: overall.n, mean_player_accuracy: accuracy,
+    accuracy_games: accuracyGames,
+    sections: {
+      overall: [row("all games", overall.n, overall.score,
+                    overall.residual)],
+      by_daypart_vs_expected: dayparts.map((d) => row(...d)),
+      by_opening: openings.map((d) => row(...d)),
+      by_color: colors.map((d) => row(...d)),
+      by_time_class: timeClasses.map((d) => row(...d)),
+      after_previous: after.map((d) => row(...d)),
+      by_termination: terminations.map(([label, wins, losses]) => ({
+        label, n: wins + losses, wins, draws: 0, losses,
+        score_pct: 0, expected_pct: null, residual_pp: null })),
+    } };
+}
+
+test("v0.13 placeholder openings never named", () => {
+  assert.ok(isPlaceholderOpening("Undefined"));
+  assert.ok(isPlaceholderOpening("unknown"));
+  assert.ok(!isPlaceholderOpening("London System"));
+  const s = specSummaryFixture({
+    overall: { n: 500, score: 62, residual: 0 },
+    openings: [["Undefined", 65, 61.5, -1.7],
+               ["London System", 80, 58, 6]] });
+  const coach = coachSummary(s);
+  assert.ok(!JSON.stringify(coach).includes("Undefined"));
+  assert.ok(coach.strengths.some((x) => x.title.includes("London")));
+});
+
+test("v0.13 focus is impact-ranked with runner-up", () => {
+  // Worst residual window is small; big window leak has more impact.
+  const s = specSummaryFixture({
+    overall: { n: 1400, score: 51, residual: 1 },
+    dayparts: [["19:00-23:00", 105, 45, -4.2],
+               ["02:00-06:00", 470, 49, -1.4],
+               ["15:00-19:00", 120, 62, 11]],
+    openings: [["Englund Gambit", 43, 37, -12.4]] });
+  const cands = focusCandidates(s);
+  assert.equal(cands[0].key, "02:00-06:00");
+  const coach = coachSummary(s);
+  assert.match(coach.focus.title, /02:00-06:00/);
+  assert.equal(coach.focus.runnerUp.key, "Englund Gambit");
+  assert.match(coach.focus.evidence, /Runner-up leak/);
+});
+
+test("v0.13 elite accuracy earns a strength, noise focus gated", () => {
+  const s = specSummaryFixture({
+    overall: { n: 1500, score: 85, residual: -0.5 },
+    dayparts: [["02:00-06:00", 103, 90, -2.7],
+               ["15:00-19:00", 131, 95, 2.1]],
+    accuracy: 87.5, accuracyGames: 1500 });
+  const coach = coachSummary(s);
+  assert.ok(coach.strengths.some((x) => /elite/.test(x.title)));
+  assert.ok(!coach.focus || !/02:00/.test(coach.focus.title));
+});
+
+test("v0.13 residual repairs for strong players", () => {
+  const mk = (opening, result, pr, orr) => ({
+    opening, result, color: "black", player_rating: pr,
+    opponent_rating: orr, termination: "resigned",
+    end_time_ms: 0, game_id: "https://example.com/g", pgn: "" });
+  const games = [];
+  for (let i = 0; i < 40; i++) {
+    games.push(mk("Englund Gambit", i < 20 ? "W" : "L", 2400, 2000));
+  }
+  for (let i = 0; i < 200; i++) {
+    games.push(mk("London System", i < 130 ? "W" : "L", 2200, 2200));
+  }
+  const repairs = openingRepairs(games);
+  assert.equal(repairs[0].name, "Englund Gambit");
+  assert.ok(repairs[0].pointsPer100 >= 50);
+  assert.equal(repairs[0].belowStandard, true);
+  assert.match(repairs[0].whatIsHappening, /below your own standard/);
+});
+
+test("v0.13 drills order by principle", () => {
+  const king = orderStarterDrills("king_safety_first");
+  assert.equal(king[0].id, "fork-threat-queen-king");
+  assert.equal(king.length, STARTER_DRILLS.length);
+  const fork = orderStarterDrills("opponent_threat_check");
+  assert.equal(fork[0].motif, "fork");
+  assert.notDeepEqual(king.map((d) => d.id), fork.map((d) => d.id));
+});
+
+test("v0.13 progress v2 tracks focus, target, axes, emerging", () => {
+  const prev = specSummaryFixture({
+    overall: { n: 1000, score: 50, residual: 0 },
+    dayparts: [["02:00-06:00", 400, 45, -5],
+               ["15:00-19:00", 200, 55, 5]],
+    openings: [["Englund Gambit", 40, 37, -12]] });
+  const curr = specSummaryFixture({
+    overall: { n: 1100, score: 52, residual: 1 },
+    dayparts: [["02:00-06:00", 420, 50, 0],
+               ["15:00-19:00", 210, 56, 5]],
+    openings: [["Englund Gambit", 50, 46, -6],
+               ["Slav Defense", 60, 38, -14]] });
+  const delta = progressDelta(prev, curr, {
+    previousFocus: focusCandidates(prev)[0],
+    previousTarget: { name: "Englund Gambit", from: 37, goal: 42 },
+    previousAxes: { resilience: { score: 60 } },
+    currentAxes: { resilience: { score: 66 } },
+    previousStrengths: ["Losses don't tilt you"],
+    currentStrengths: [],
+  });
+  const text = delta.lines.join("\n");
+  assert.match(text, /Previous focus/);
+  assert.match(text, /Target hit/);
+  assert.match(text, /Warrior shift: Resilience 60 → 66/);
+  assert.match(text, /New leak emerging: Slav Defense/);
+  assert.match(text, /No longer clearing the strength bar/);
+  assert.match(delta.note, /Periods overlap/);
 });

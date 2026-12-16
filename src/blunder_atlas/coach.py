@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 
+from .models import is_placeholder_opening
 from .plan import MOTIF_LABELS
 from .principles import select_principles
 
@@ -122,21 +123,36 @@ def find_strengths(layer0: dict | None, engine: dict | None,
                       f"{vs_expected(overall['residual_pp'])}, "
                       f"{based_on(overall['n'])}."))
 
+    # Accuracy / absolute level: elite-appropriate strength (v0.13).
+    acc = (layer0 or {}).get("mean_player_accuracy")
+    acc_n = (layer0 or {}).get("accuracy_games") or 0
+    if acc is not None and acc_n >= 50 and acc >= 80:
+        found.append(((acc - 75) / 2,
+                      "Your move quality is elite" if acc >= 85
+                      else "Your move quality is a strength",
+                      f"Average accuracy {acc:.1f} across "
+                      f"{acc_n:,} games reporting it — clean, "
+                      f"economical chess most players at any level "
+                      f"would take, {based_on(acc_n)}."))
+
     dayparts = [r for r in _rows(layer0, "by_daypart_vs_expected")
                 if r["n"] >= 100 and r.get("residual_pp") is not None]
     if dayparts:
         best = max(dayparts, key=lambda r: r["residual_pp"])
-        if best["residual_pp"] >= 3.0:
+        if best["residual_pp"] >= 3.0 or (
+                best["score_pct"] >= 85 and best["residual_pp"] >= 1.5):
             found.append((best["residual_pp"],
                           f"Your {best['label']} chess is genuinely strong",
                           f"{points(best['score_pct'])} in that window — "
                           f"{vs_expected(best['residual_pp'])}, "
                           f"{based_on(best['n'])}."))
 
-    openings = [r for r in _rows(layer0, "by_opening") if r["n"] >= 50]
+    openings = [r for r in _rows(layer0, "by_opening")
+                if r["n"] >= 50
+                and not is_placeholder_opening(r["label"])]
     if openings:
         best = max(openings, key=lambda r: r["score_pct"])
-        if best["score_pct"] >= 55.0:
+        if best["score_pct"] >= 55.0 or (best.get("residual_pp") or 0) >= 5:
             found.append(((best["score_pct"] - 50) / 2,
                           f"{best['label']} suits you",
                           f"{points(best['score_pct'])} with it, "
@@ -183,6 +199,187 @@ def find_strengths(layer0: dict | None, engine: dict | None,
             for _, title, evidence in found[:limit]]
 
 
+
+def focus_candidates(layer0: dict | None,
+                     engine: dict | None = None) -> list[dict]:
+    """Impact-ranked focus candidates (v0.13, mirrors docs/app.js).
+
+    Impact = excess deficit vs the player's own overall residual
+    (pp) x games / 100 — points left on the table relative to their
+    own baseline. Colour/format slices are discounted for
+    rating-pool confounding; termination uses a documented proxy.
+    """
+    overall = _first(layer0, "overall") or {}
+    base = overall.get("residual_pp") or 0
+    out: list[dict] = []
+
+    def add(c):
+        if c["impact"] >= 3:
+            out.append(c)
+
+    def slice_candidate(category, row, weight, min_excess, title,
+                        action, noun):
+        if row.get("residual_pp") is None:
+            return
+        excess = round(base - row["residual_pp"], 1)
+        if excess < min_excess:
+            return
+        impact = round(excess * row["n"] / 100 * weight, 1)
+        add({"category": category, "key": row["label"],
+             "label": row["label"], "impact": impact, "n": row["n"],
+             "excess_pp": excess, "residual_pp": row["residual_pp"],
+             "score_pct": row["score_pct"], "title": title,
+             "action": action,
+             "evidence": (
+                 f"{noun} you score {points(row['score_pct'])}, "
+                 f"{vs_expected(row['residual_pp'])} and "
+                 f"{excess:.1f} points per 100 below your own "
+                 f"overall level, {based_on(row['n'])}. That is "
+                 f"roughly {impact:.1f} points left on the table "
+                 f"in this slice — the biggest measured leak we "
+                 f"can name.")})
+
+    for row in _rows(layer0, "by_daypart_vs_expected"):
+        if row["n"] >= 100:
+            slice_candidate(
+                "daypart", row, 1, 1.5,
+                f"One focus: protect your {row['label']} window",
+                "Put your rated games in your strong window where "
+                "you can, and give the weak window a hard stop. "
+                "Small rule, real points.",
+                f"In your {row['label']} window")
+    for row in _rows(layer0, "by_opening"):
+        if row["n"] >= 30 and not is_placeholder_opening(row["label"]):
+            slice_candidate(
+                "opening", row, 1, 4,
+                f"One focus: repair {row['label']}",
+                "Look at your last five losses in it. Find the "
+                "first position you didn't understand. Repair "
+                "that one idea.",
+                f"In the {row['label']}")
+    for row in _rows(layer0, "by_color"):
+        if row["n"] >= 200:
+            colour = "White" if row["label"] == "white" else "Black"
+            slice_candidate(
+                "color", row, 0.5, 2,
+                f"One focus: your {colour} repertoire",
+                f"Rehearse one reliable {colour} setup and its "
+                f"first middlegame plan; colour gaps usually mean "
+                f"one side has a plan and the other improvises.",
+                f"As {colour}")
+    for row in _rows(layer0, "by_time_class"):
+        if row["n"] >= 100:
+            slice_candidate(
+                "time_class", row, 0.35, 3,
+                f"One focus: your {row['label']} chess",
+                f"Slow the {row['label']} down one notch: "
+                f"pre-move check every move, and stop the session "
+                f"after two losses. Format leaks are usually "
+                f"clock habits, not knowledge.",
+                f"In {row['label']}")
+    after = {r["label"]: r for r in _rows(layer0, "after_previous")}
+    row = after.get("after a L")
+    if row and row["n"] >= 100 and overall.get("score_pct") is not None:
+        deficit = round(overall["score_pct"] - row["score_pct"], 1)
+        if deficit >= 4:
+            impact = round(deficit * row["n"] / 100, 1)
+            add({"category": "tilt", "key": "after a L",
+                 "label": "after a loss", "impact": impact,
+                 "n": row["n"], "excess_pp": deficit,
+                 "score_pct": row["score_pct"],
+                 "title": "One focus: the game after a loss",
+                 "action": "Two-loss stop rule, and a fixed reset "
+                           "routine between games. Protect the "
+                           "next game, not the last one.",
+                 "evidence": (
+                     f"After a loss you score "
+                     f"{points(row['score_pct'])} vs "
+                     f"{overall['score_pct']:.1f} overall, "
+                     f"{based_on(row['n'])} — about {impact:.1f} "
+                     f"points left on the table in post-loss "
+                     f"games.")})
+    term = {r["label"]: r for r in _rows(layer0, "by_termination")}
+    losses = overall.get("losses") or 0
+    mate = term.get("checkmated")
+    if mate and losses >= 50:
+        share = round(100 * mate["losses"] / losses, 1)
+        if share >= 50:
+            impact = round(max(0, share - 45) / 100 * losses * 0.02, 1)
+            add({"category": "king_safety", "key": "checkmated",
+                 "label": "checkmate losses", "impact": impact,
+                 "n": losses, "excess_pp": round(share - 45, 1),
+                 "score_pct": None, "mate_loss_share": share,
+                 "title": "One focus: king safety before adventure",
+                 "action": "Castle early, give the king luft, and "
+                           "run the back-rank check before "
+                           "grabbing material. Make them earn "
+                           "the mate.",
+                 "evidence": (
+                     f"{share:.0f}% of your losses end in "
+                     f"checkmate ({mate['losses']:,} of "
+                     f"{losses:,} losses, "
+                     f"{based_on(overall.get('n'))}). Opponents "
+                     f"rarely have to settle for resignation "
+                     f"against you — king safety is where the "
+                     f"points are.")})
+    timeout = term.get("timeout")
+    if timeout and losses >= 50:
+        share = round(100 * timeout["losses"] / losses, 1)
+        if share >= 25:
+            impact = round(max(0, share - 15) / 100 * losses * 0.05, 1)
+            add({"category": "clock", "key": "timeout",
+                 "label": "timeout losses", "impact": impact,
+                 "n": losses, "excess_pp": round(share - 15, 1),
+                 "score_pct": None, "timeout_loss_share": share,
+                 "title": "One focus: the clock",
+                 "action": "Bank time in the opening, decide "
+                           "faster in equal positions, and never "
+                           "let a winning position flag.",
+                 "evidence": (
+                     f"{share:.0f}% of your losses are on time "
+                     f"({timeout['losses']:,} of {losses:,} "
+                     f"losses, {based_on(overall.get('n'))}) — "
+                     f"points the position had already earned.")})
+    conv = (engine or {}).get("conversion") or {}
+    if conv.get("games", 0) >= 30 and conv.get("score_pct") is not None \
+            and conv["score_pct"] < 65:
+        add({"category": "conversion", "key": "conversion",
+             "label": "closing out",
+             "impact": round((70 - conv["score_pct"])
+                             * conv["games"] / 100, 1),
+             "n": conv["games"],
+             "excess_pp": round(70 - conv["score_pct"], 1),
+             "score_pct": conv["score_pct"],
+             "title": "One focus: close out winning positions",
+             "action": "When clearly ahead, simplify and squeeze: "
+                       "trade pieces, kill counterplay, make the "
+                       "win boring.",
+             "evidence": (
+                 f"From clearly winning positions you score "
+                 f"{points(conv['score_pct'])}, "
+                 f"{based_on(conv['games'])} engine-checked.")})
+    save = (engine or {}).get("save") or {}
+    if save.get("games", 0) >= 30 and save.get("score_pct") is not None \
+            and save["score_pct"] < 25:
+        add({"category": "save", "key": "save",
+             "label": "fighting back",
+             "impact": round((30 - save["score_pct"])
+                             * save["games"] / 100, 1),
+             "n": save["games"],
+             "excess_pp": round(30 - save["score_pct"], 1),
+             "score_pct": save["score_pct"],
+             "title": "One focus: stay resourceful when worse",
+             "action": "When worse, keep pieces on, create "
+                       "threats, and make them solve problems "
+                       "to the end.",
+             "evidence": (
+                 f"From clearly losing positions you score "
+                 f"{points(save['score_pct'])}, "
+                 f"{based_on(save['games'])} engine-checked.")})
+    out.sort(key=lambda c: -c["impact"])
+    return out
+
+
 def _focus_from_data(layer0: dict | None, engine: dict | None) -> dict | None:
     """One primary focus when no stored plan exists (demo/report)."""
     motifs = (engine or {}).get("motifs") or {}
@@ -204,40 +401,22 @@ def _focus_from_data(layer0: dict | None, engine: dict | None) -> dict | None:
                        "what is en prise, and what forks or pins exist "
                        "after my move?"),
         }
-    dayparts = [r for r in _rows(layer0, "by_daypart_vs_expected")
-                if r["n"] >= 100 and r.get("residual_pp") is not None]
-    if dayparts:
-        worst = min(dayparts, key=lambda r: r["residual_pp"])
-        best = max(dayparts, key=lambda r: r["residual_pp"])
-        if worst["residual_pp"] <= -1.0:
-            return {
-                "title": f"One focus: protect your {worst['label']} window",
-                "evidence": (f"In that window you score "
-                             f"{vs_expected(worst['residual_pp'])} "
-                             f"({based_on(worst['n'])}), while "
-                             f"{best['label']} is your best chess "
-                             f"({vs_expected(best['residual_pp'])}, "
-                             f"{based_on(best['n'])}). Same player, "
-                             f"different hour."),
-                "action": ("Put your rated games in your strong window "
-                           "where you can, and give the weak window a "
-                           "hard stop. Small rule, real points."),
-            }
-    openings = [r for r in _rows(layer0, "by_opening") if r["n"] >= 30]
-    if openings:
-        worst = min(openings, key=lambda r: r["score_pct"])
-        if worst["score_pct"] < 45.0:
-            return {
-                "title": f"One focus: repair {worst['label']}",
-                "evidence": (f"{points(worst['score_pct'])} there, "
-                             f"{based_on(worst['n'])}. One line, one "
-                             f"idea to fix — not a whole repertoire."),
-                "action": ("Look at your last five losses in it. Find "
-                           "the first position you didn't understand. "
-                           "Repair that one idea."),
-            }
+    candidates = focus_candidates(layer0, engine)
+    if candidates:
+        top = dict(candidates[0])
+        runner = next((c for c in candidates[1:]
+                       if c["category"] != top["category"]), None)
+        top["runner_up"] = (
+            {"category": runner["category"], "key": runner["key"],
+             "label": runner["label"], "title": runner["title"],
+             "impact": runner["impact"]} if runner else None)
+        if runner:
+            top["evidence"] += (
+                f" Runner-up leak: {runner['label']} (about "
+                f"{runner['impact']:.1f} points at stake) — we "
+                f"fix the biggest first.")
+        return top
     return None
-
 
 def coach_summary(layer0: dict | None, engine: dict | None = None,
                   plan: dict | None = None) -> dict:

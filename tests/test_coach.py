@@ -115,3 +115,33 @@ def test_compare_plain_and_kind():
     assert "How to read these numbers" in page
     assert ">ACPL<" not in page and "Score %" not in page
     assert "n=" not in page
+
+
+def _row(label, n, score, residual):
+    return {"label": label, "n": n, "wins": int(n * score / 100),
+            "draws": 0, "losses": n - int(n * score / 100),
+            "score_pct": score,
+            "expected_pct": None if residual is None
+            else score - residual,
+            "residual_pp": residual}
+
+
+def test_v013_placeholder_and_impact_focus_and_accuracy():
+    from blunder_atlas.coach import focus_candidates
+    layer0 = {
+        "mean_player_accuracy": 87.5, "accuracy_games": 1500,
+        "sections": {
+            "overall": [_row("all games", 1400, 51, 1)],
+            "by_daypart_vs_expected": [
+                _row("19:00-23:00", 105, 45, -4.2),
+                _row("02:00-06:00", 470, 49, -1.4)],
+            "by_opening": [_row("Undefined", 65, 61.5, -1.7),
+                           _row("Englund Gambit", 43, 37, -12.4),
+                           _row("London System", 80, 58, 6)],
+        }}
+    coach = coach_summary(layer0, None)
+    assert "Undefined" not in str(coach)
+    assert any("elite" in s["title"] for s in coach["strengths"])
+    assert focus_candidates(layer0)[0]["key"] == "02:00-06:00"
+    assert "02:00-06:00" in coach["focus"]["title"]
+    assert coach["focus"]["runner_up"]["key"] == "Englund Gambit"

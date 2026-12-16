@@ -381,6 +381,14 @@ export function lichessEngineSummary(games, { minGames = 20 } = {}) {
 
 const scoreOf = (g) => (g.result === "W" ? 1 : g.result === "D" ? 0.5 : 0);
 
+/* Placeholder opening names from source APIs (Chess.com literally
+   returns "Undefined") are not openings: never name them in coach
+   text, repairs, archetype signals or tables (v0.13 audit fix). */
+export function isPlaceholderOpening(name) {
+  return !name || /^(undefined|unknown|none|null|n\/?a|other|misc(ellaneous)?|unclassified)\b/i
+    .test(String(name).trim());
+}
+
 /* ------------------------------------------------------------------ */
 /* Metrics (port of metrics.py)                                        */
 /* ------------------------------------------------------------------ */
@@ -552,7 +560,7 @@ export function analyzeGames(games, { tzName = "America/Los_Angeles", minOpening
     }),
     by_color: groupBy(games, (g) => g.color, { order: ["white", "black"] }),
     by_time_class: groupBy(games, (g) => g.time_class),
-    by_opening: groupBy(games, (g) => g.opening, {
+    by_opening: groupBy(games, (g) => isPlaceholderOpening(g.opening) ? null : g.opening, {
       minN: minOpening,
       smallSample: minOpening,
     }),
@@ -595,53 +603,185 @@ export function analyzeGames(games, { tzName = "America/Los_Angeles", minOpening
 
 /* Coach-voice summary (presentation only; mirrors coach.py rules).
    Strengths are earned from data with samples cited — never generic. */
-export function coachSummary(summary) {
+/* Impact-ranked focus candidates (v0.13). Impact = excess deficit
+   vs the player's own overall residual (pp) x games / 100, i.e.
+   points left on the table relative to their own baseline — so a
+   category that merely mirrors a rating-pool effect does not win.
+   Category weights discount confound-prone slices (colour/format
+   pools). Termination/clock candidates use documented proxies.
+   Minimum impact + excess gates keep elite scorers from noise. */
+export function focusCandidates(summary, engine = null) {
+  const s = summary?.sections || {};
+  const overall = (s.overall || [])[0] || {};
+  const base = overall.residual_pp ?? 0;
+  const fmtN = (n) => Number(n).toLocaleString("en-US");
+  const out = [];
+  const add = (c) => { if (c.impact >= 3) out.push(c); };
+  const slice = (category, row, weight, minExcess, title, action, noun) => {
+    if (!row || row.residual_pp == null) return;
+    const excess = round1(base - row.residual_pp);
+    if (excess < minExcess) return;
+    const impact = round1(excess * row.n / 100 * weight);
+    add({ category, key: row.label, label: row.label, impact,
+      n: row.n, excess_pp: excess, residual_pp: row.residual_pp,
+      score_pct: row.score_pct, title, action,
+      evidence: `${noun} you score ${row.score_pct.toFixed(1)} points per 100 games, about ${Math.abs(row.residual_pp).toFixed(0)} ${row.residual_pp < 0 ? "fewer" : "extra"} than ratings predicted and ${excess.toFixed(1)} points per 100 below your own overall level, based on ${fmtN(row.n)} games. That is roughly ${impact.toFixed(1)} points left on the table in this slice — the biggest measured leak we can name.` });
+  };
+  const dayparts = (s.by_daypart_vs_expected || []).filter((r) => r.n >= 100);
+  const bestDay = dayparts.filter((r) => r.residual_pp != null)
+    .reduce((a, b) => (!a || b.residual_pp > a.residual_pp ? b : a), null);
+  for (const row of dayparts) {
+    slice("daypart", row, 1, 1.5,
+      `One focus: protect your ${row.label} window`,
+      "Put your rated games in your strong window where you can, and give the weak window a hard stop. Small rule, real points.",
+      `In your ${row.label} window`);
+  }
+  for (const row of (s.by_opening || []).filter(
+      (r) => r.n >= 30 && !isPlaceholderOpening(r.label))) {
+    slice("opening", row, 1, 4,
+      `One focus: repair ${row.label}`,
+      "Look at your last five losses in it. Find the first position you didn't understand. Repair that one idea.",
+      `In the ${row.label}`);
+  }
+  for (const row of (s.by_color || []).filter((r) => r.n >= 200)) {
+    const colour = row.label === "white" ? "White" : "Black";
+    slice("color", row, 0.5, 2,
+      `One focus: your ${colour} repertoire`,
+      `Rehearse one reliable ${colour} setup and its first middlegame plan; colour gaps usually mean one side has a plan and the other improvises.`,
+      `As ${colour}`);
+  }
+  for (const row of (s.by_time_class || []).filter((r) => r.n >= 100)) {
+    slice("time_class", row, 0.35, 3,
+      `One focus: your ${row.label} chess`,
+      `Slow the ${row.label} down one notch: pre-move check every move, and stop the session after two losses. Format leaks are usually clock habits, not knowledge.`,
+      `In ${row.label}`);
+  }
+  const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
+  if (afterLoss && afterLoss.n >= 100 && overall.score_pct != null) {
+    const deficit = round1(overall.score_pct - afterLoss.score_pct);
+    if (deficit >= 4) {
+      add({ category: "tilt", key: "after a L", label: "after a loss",
+        impact: round1(deficit * afterLoss.n / 100), n: afterLoss.n,
+        excess_pp: deficit, score_pct: afterLoss.score_pct,
+        title: "One focus: the game after a loss",
+        action: "Two-loss stop rule, and a fixed reset routine between games. Protect the next game, not the last one.",
+        evidence: `After a loss you score ${afterLoss.score_pct.toFixed(1)} points per 100 games vs ${overall.score_pct.toFixed(1)} overall, based on ${fmtN(afterLoss.n)} games — about ${round1(deficit * afterLoss.n / 100).toFixed(1)} points left on the table in post-loss games.` });
+    }
+  }
+  const term = Object.fromEntries((s.by_termination || []).map((r) => [r.label, r]));
+  const losses = overall.losses || 0;
+  const mate = term.checkmated;
+  if (mate && losses >= 50) {
+    const share = round1(100 * mate.losses / losses);
+    if (share >= 50) {
+      // Proxy: 2% of excess mate losses (over a 45% baseline) as
+      // recoverable points — deliberately conservative.
+      const impact = round1(Math.max(0, share - 45) / 100 * losses * 0.02);
+      add({ category: "king_safety", key: "checkmated", label: "checkmate losses",
+        impact, n: losses, excess_pp: round1(share - 45),
+        score_pct: null, mate_loss_share: share,
+        title: "One focus: king safety before adventure",
+        action: "Castle early, give the king luft, and run the back-rank check before grabbing material. Make them earn the mate.",
+        evidence: `${share.toFixed(0)}% of your losses end in checkmate (${fmtN(mate.losses)} of ${fmtN(losses)} losses, based on ${fmtN(overall.n)} games). Opponents rarely have to settle for resignation against you — king safety is where the points are.` });
+    }
+  }
+  const timeout = term.timeout;
+  if (timeout && losses >= 50) {
+    const share = round1(100 * timeout.losses / losses);
+    if (share >= 25) {
+      const impact = round1(Math.max(0, share - 15) / 100 * losses * 0.05);
+      add({ category: "clock", key: "timeout", label: "timeout losses",
+        impact, n: losses, excess_pp: round1(share - 15),
+        score_pct: null, timeout_loss_share: share,
+        title: "One focus: the clock",
+        action: "Bank time in the opening, decide faster in equal positions, and never let a winning position flag.",
+        evidence: `${share.toFixed(0)}% of your losses are on time (${fmtN(timeout.losses)} of ${fmtN(losses)} losses, based on ${fmtN(overall.n)} games) — points the position had already earned.` });
+    }
+  }
+  const conv = engine?.conversion, save = engine?.save;
+  if (conv?.games >= 30 && conv.score_pct != null && conv.score_pct < 65) {
+    add({ category: "conversion", key: "conversion", label: "closing out",
+      impact: round1((70 - conv.score_pct) * conv.games / 100),
+      n: conv.games, excess_pp: round1(70 - conv.score_pct),
+      score_pct: conv.score_pct,
+      title: "One focus: close out winning positions",
+      action: "When clearly ahead, simplify and squeeze: trade pieces, kill counterplay, make the win boring.",
+      evidence: `From clearly winning positions you score ${conv.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(conv.games)} engine-checked games.` });
+  }
+  if (save?.games >= 30 && save.score_pct != null && save.score_pct < 25) {
+    add({ category: "save", key: "save", label: "fighting back",
+      impact: round1((30 - save.score_pct) * save.games / 100),
+      n: save.games, excess_pp: round1(30 - save.score_pct),
+      score_pct: save.score_pct,
+      title: "One focus: stay resourceful when worse",
+      action: "When worse, keep pieces on, create threats, and make them solve problems to the end.",
+      evidence: `From clearly losing positions you score ${save.score_pct.toFixed(1)} points per 100 games, based on ${fmtN(save.games)} engine-checked games.` });
+  }
+  out.sort((a, b) => b.impact - a.impact);
+  return out;
+}
+
+export function coachSummary(summary, engine = null) {
   const s = summary.sections;
   const overall = s.overall[0];
-  const strengths = [];
+  const ranked = []; // [rank, strength]
+  const push = (rank, title, evidence) => ranked.push([rank, { title, evidence }]);
   if (overall && overall.residual_pp != null && overall.residual_pp >= 1 && overall.n >= 100) {
-    strengths.push({ title: "You outscore your rating",
-      evidence: `${overall.score_pct.toFixed(1)} points per 100 games — about ${Math.abs(overall.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${overall.n.toLocaleString("en-US")} games.` });
+    push(overall.residual_pp, "You outscore your rating",
+      `${overall.score_pct.toFixed(1)} points per 100 games — about ${Math.abs(overall.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${overall.n.toLocaleString("en-US")} games.`);
+  }
+  // Accuracy / absolute level: elite-appropriate strength (v0.13).
+  const acc = summary.mean_player_accuracy, accN = summary.accuracy_games || 0;
+  if (acc != null && accN >= 50 && acc >= 80) {
+    push((acc - 75) / 2,
+      acc >= 85 ? "Your move quality is elite" : "Your move quality is a strength",
+      `Average accuracy ${acc.toFixed(1)} across ${accN.toLocaleString("en-US")} games reporting it — clean, economical chess most players at any level would take.`);
   }
   const dayparts = (s.by_daypart_vs_expected || []).filter((r) => r.n >= 100 && r.residual_pp != null);
   const bestDay = dayparts.length ? dayparts.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a)) : null;
-  if (bestDay && bestDay.residual_pp >= 3) {
-    strengths.push({ title: `Your ${bestDay.label} chess is genuinely strong`,
-      evidence: `${bestDay.score_pct.toFixed(1)} points per 100 games in that window — about ${Math.abs(bestDay.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${bestDay.n.toLocaleString("en-US")} games.` });
+  if (bestDay && (bestDay.residual_pp >= 3 ||
+      (bestDay.score_pct >= 85 && bestDay.residual_pp >= 1.5))) {
+    push(bestDay.residual_pp, `Your ${bestDay.label} chess is genuinely strong`,
+      `${bestDay.score_pct.toFixed(1)} points per 100 games in that window — about ${Math.abs(bestDay.residual_pp).toFixed(0)} extra points per 100 than the ratings predicted, based on ${bestDay.n.toLocaleString("en-US")} games.`);
   }
-  const openings = (s.by_opening || []).filter((r) => r.n >= 50);
+  const openings = (s.by_opening || []).filter(
+    (r) => r.n >= 50 && !isPlaceholderOpening(r.label));
   if (openings.length) {
     const best = openings.reduce((a, b) => (b.score_pct > a.score_pct ? b : a));
-    if (best.score_pct >= 55) {
-      strengths.push({ title: `${best.label} suits you`,
-        evidence: `${best.score_pct.toFixed(1)} points per 100 games with it, based on ${best.n.toLocaleString("en-US")} games. Keep trusting it.` });
+    if (best.score_pct >= 55 || (best.residual_pp ?? 0) >= 5) {
+      push((best.score_pct - 50) / 2, `${best.label} suits you`,
+        `${best.score_pct.toFixed(1)} points per 100 games with it, based on ${best.n.toLocaleString("en-US")} games. Keep trusting it.`);
+    }
+  }
+  for (const row of (s.by_color || []).filter((r) => r.n >= 200)) {
+    if ((row.residual_pp ?? 0) >= 3) {
+      const colour = row.label === "white" ? "White" : "Black";
+      push(row.residual_pp / 2, `Your ${colour} chess outscores expectation`,
+        `${row.score_pct.toFixed(1)} points per 100 games as ${colour}, about ${row.residual_pp.toFixed(0)} extra per 100 than ratings predicted, based on ${row.n.toLocaleString("en-US")} games.`);
     }
   }
   const afterLoss = (s.after_previous || []).find((r) => r.label === "after a L");
   if (overall && afterLoss && afterLoss.n >= 100 && afterLoss.score_pct >= overall.score_pct - 1) {
-    strengths.push({ title: "Losses don't tilt you",
-      evidence: `After a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games (based on ${afterLoss.n.toLocaleString("en-US")} games), right at your overall ${overall.score_pct.toFixed(1)}. That steadiness is a real asset.` });
+    push(2, "Losses don't tilt you",
+      `After a loss you still score ${afterLoss.score_pct.toFixed(1)} points per 100 games (based on ${afterLoss.n.toLocaleString("en-US")} games), right at your overall ${overall.score_pct.toFixed(1)}. That steadiness is a real asset.`);
   }
+  ranked.sort((a, b) => b[0] - a[0]);
+  const strengths = ranked.slice(0, 4).map(([, x]) => x);
+
+  const candidates = focusCandidates(summary, engine);
   let focus = null;
   const actions = [];
-  if (dayparts.length) {
-    const worst = dayparts.reduce((a, b) => (b.residual_pp < a.residual_pp ? b : a));
-    if (worst.residual_pp <= -1 && bestDay) {
-      focus = { title: `One focus: protect your ${worst.label} window`,
-        evidence: `In that window you score about ${Math.abs(worst.residual_pp).toFixed(0)} fewer points per 100 games than the ratings predicted (based on ${worst.n.toLocaleString("en-US")} games), while ${bestDay.label} is your best chess. Same player, different hour.`,
-        action: "Put your rated games in your strong window where you can, and give the weak window a hard stop. Small rule, real points." };
-      actions.push(focus.action);
+  if (candidates.length) {
+    const top = candidates[0];
+    const runner = candidates.find((c) => c.category !== top.category) || null;
+    focus = { ...top,
+      runnerUp: runner ? { category: runner.category, key: runner.key,
+        label: runner.label, title: runner.title,
+        impact: runner.impact } : null };
+    if (runner) {
+      focus.evidence += ` Runner-up leak: ${runner.label} (about ${runner.impact.toFixed(1)} points at stake) — we fix the biggest first.`;
     }
-  }
-  if (!focus && openings.length) {
-    const worst = (s.by_opening || []).filter((r) => r.n >= 30)
-      .reduce((a, b) => (a && a.score_pct < b.score_pct ? a : b), null);
-    if (worst && worst.score_pct < 45) {
-      focus = { title: `One focus: repair ${worst.label}`,
-        evidence: `${worst.score_pct.toFixed(1)} points per 100 games there, based on ${worst.n.toLocaleString("en-US")} games. One line, one idea to fix — not a whole repertoire.`,
-        action: "Look at your last five losses in it. Find the first position you didn't understand. Repair that one idea." };
-      actions.push(focus.action);
-    }
+    actions.push(focus.action);
   }
   if (bestDay && bestDay.residual_pp >= 3) {
     actions.push(`Play more of your rated chess in your ${bestDay.label} window — it's where your best chess already lives (based on ${bestDay.n.toLocaleString("en-US")} games).`);
@@ -649,8 +789,9 @@ export function coachSummary(summary) {
   return {
     headline: strengths.length ? "Here's what I see — the good stuff first."
                                : "Here's what I see in your games so far.",
-    strengths: strengths.slice(0, 4),
+    strengths,
     focus,
+    focus_candidates: candidates.slice(0, 5),
     weekly_actions: actions.slice(0, 4),
     accountability: "Come back in about four weeks and run this again. Same measures, fresh games — progress you can actually see, not a vibe.",
   };
@@ -834,8 +975,9 @@ export function specificOpeningRepair(games, {
 
 export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
   const groups = new Map();
+  const overallResidual = bucket("all", games || []).residual_pp ?? 0;
   for (const g of games || []) {
-    if (!g.opening) continue;
+    if (!g.opening || isPlaceholderOpening(g.opening)) continue;
     if (!groups.has(g.opening)) groups.set(g.opening, []);
     groups.get(g.opening).push(g);
   }
@@ -859,23 +1001,34 @@ export function openingRepairs(games, { minGames = 30, limit = 3 } = {}) {
         .filter((g) => /^https?:\/\//.test(String(g.game_id || "")))
         .slice(0, 3).map((g) => g.game_id);
       const specific = specificOpeningRepair(gs);
+      const excessDeficit = b.residual_pp == null ? null
+        : round1(overallResidual - b.residual_pp);
       return {
         name, games: b.n, wins: b.wins, draws: b.draws, losses: b.losses,
         specific,
         pointsPer100: b.score_pct, likelyRange: [b.ci_low, b.ci_high],
+        expectedPer100: b.expected_pct, residualPp: b.residual_pp,
+        excessDeficit,
+        belowStandard: b.score_pct >= 50,
+        impact: round1(b.n * Math.max(50 - b.score_pct,
+          excessDeficit ?? 0) / 100),
         color, endings, sampleGames,
         advice: openingAdvice(name, color === "both colours" ? null : color),
         whatIsHappening:
           `${b.score_pct.toFixed(1)} points per 100 games, based on ${b.n} games` +
           ` (${b.wins}W/${b.draws}D/${b.losses}L), mostly as ${color}.` +
+          (b.residual_pp != null && b.residual_pp <= -5
+            ? ` That is about ${Math.abs(b.residual_pp).toFixed(0)} points per 100 below what the ratings predicted (${(b.expected_pct ?? 0).toFixed(1)} expected) — below your own standard, even if the raw score looks fine.`
+            : "") +
           (endings.length
             ? ` Losses most often end by ${endings.map((e) => `${e.how} (${e.n})`).join(" and ")}.`
             : ""),
       };
     })
-    .filter((r) => r.pointsPer100 < 50)
-    .sort((a, b) => (b.games * (50 - b.pointsPer100)) -
-                  (a.games * (50 - a.pointsPer100)))
+    .filter((r) => r.pointsPer100 < 50 ||
+      (r.residualPp != null && r.residualPp <= -5 &&
+       (r.excessDeficit ?? 0) >= 4))
+    .sort((a, b) => b.impact - a.impact)
     .slice(0, limit);
 }
 
@@ -937,7 +1090,9 @@ export function accountabilityPlan(summary, repairs = [], now = new Date()) {
   let target;
   if (repairs.length) {
     const r = repairs[0];
-    const goal = Math.min(50, Math.round((r.pointsPer100 + 5) * 10) / 10);
+    const goal = r.pointsPer100 < 50
+      ? Math.min(50, Math.round((r.pointsPer100 + 5) * 10) / 10)
+      : Math.round((r.pointsPer100 + 5) * 10) / 10;
     target = `First target: ${r.name} from ${r.pointsPer100.toFixed(1)} toward ${goal.toFixed(1)} points per 100 games (based on ${r.games} games so far).`;
   } else {
     const overall = (summary.sections?.overall || [])[0];
@@ -945,7 +1100,13 @@ export function accountabilityPlan(summary, repairs = [], now = new Date()) {
       ? `First target: hold or lift your ${overall.score_pct.toFixed(1)} points per 100 games while the new habits bed in.`
       : "First target: bank a baseline, then we measure the next one against it.";
   }
-  return { retestDate: dateText, target,
+  const targetDetail = repairs.length ? {
+    name: repairs[0].name, from: repairs[0].pointsPer100,
+    goal: repairs[0].pointsPer100 < 50
+      ? Math.min(50, Math.round((repairs[0].pointsPer100 + 5) * 10) / 10)
+      : Math.round((repairs[0].pointsPer100 + 5) * 10) / 10,
+  } : null;
+  return { retestDate: dateText, target, targetDetail,
     text: `We re-test on ${dateText} — about four weeks. Come back, re-run your username, and we compare the same measures on fresh games. ${target}` };
 }
 
@@ -987,6 +1148,39 @@ export const STARTER_DRILLS = [
     accepted: [["gxf3","g2f3"]],
     explanation: "gxf3 captures the forking knight with the pawn that was guarding it. Check who defends the square the knight landed on." },
 ];
+
+/* Drill order by principle/focus (v0.13): same verified starter
+   positions, sequenced so the first reps train the player's named
+   leak (king-safety players meet queen/king forks first, etc.). */
+export function orderStarterDrills(principleId = null, focusCategory = null) {
+  const byId = Object.fromEntries(STARTER_DRILLS.map((d) => [d.id, d]));
+  const orders = {
+    king_safety_first: ["fork-threat-queen-king", "hanging-queen-rook",
+      "fork-queen", "fork-rook"],
+    opponent_threat_check: ["fork-queen-rook-black", "fork-threat-queen-king",
+      "fork-rook", "fork-queen"],
+    candidate_moves: ["hanging-knight", "hanging-bishop-black",
+      "hanging-rook", "hanging-queen-rook"],
+    improve_worst_piece: ["hanging-knight", "hanging-bishop-black",
+      "fork-rook", "hanging-rook"],
+    prophylaxis: ["fork-threat-queen-king", "fork-queen-rook-black",
+      "hanging-rook", "fork-queen"],
+    simplify_when_ahead: ["hanging-queen-rook", "hanging-rook",
+      "fork-queen", "hanging-bishop-black"],
+    fight_back: ["fork-rook", "fork-queen", "hanging-knight",
+      "fork-threat-queen-king"],
+    forward_pressure: ["fork-queen", "hanging-queen-rook",
+      "fork-rook", "hanging-knight"],
+  };
+  let lead = orders[principleId] || [];
+  if (!lead.length && focusCategory === "king_safety") {
+    lead = orders.king_safety_first;
+  }
+  const seen = new Set(lead);
+  return [...lead.map((id) => byId[id]).filter(Boolean),
+          ...STARTER_DRILLS.filter((d) => !seen.has(d.id))];
+}
+
 export function normalizeDrillGuess(guess) {
   return String(guess || "").trim().replace(/\s+/g, "")
     .replace(/0-0-0/g, "O-O-O").replace(/0-0/g, "O-O")
@@ -1092,7 +1286,9 @@ export function selectPrinciples(summary) {
     }
   }
   // Leaking opening -> worst piece / plan.
-  const leaking = (s.by_opening || []).filter((r) => r.n >= 30 && r.score_pct < 45)
+  const leaking = (s.by_opening || []).filter((r) => r.n >= 30 &&
+      !isPlaceholderOpening(r.label) &&
+      (r.score_pct < 45 || (r.residual_pp ?? 0) <= -8))
     .sort((a, b) => a.score_pct - b.score_pct)[0];
   if (leaking) {
     candidates.push([40, "improve_worst_piece",
@@ -1812,6 +2008,65 @@ export function computeFunStats(games) {
   return stats;
 }
 
+
+/* Distinctiveness ranking (v0.13): cards are ordered by how unusual
+   the value is vs documented typical anchors (audit: knight given
+   away / army rallies / trades even are near-universal, so they sink
+   unless the margin is large; favorite-child gap and striking
+   bishop preference rise). Anchors are judgment calls from the
+   7-profile audit, not population percentiles. Share text takes
+   the top cards, so it leads with what is actually yours. */
+export function cardDistinctiveness(stats, card) {
+  const n = stats.games_parsed || 1;
+  const margin = (obj, excludePawn = true) => {
+    const vals = Object.entries(obj || {})
+      .filter(([k]) => !excludePawn || k !== "pawn")
+      .map(([, v]) => v).sort((a, b) => b - a);
+    return vals.length > 1 && vals[0]
+      ? (100 * (vals[0] - vals[1])) / vals[0] : 0;
+  };
+  switch (card.id) {
+    case "favorite":
+      return margin(stats.moved) +
+        (stats.favorite_piece?.piece !== "knight" ? 15 : 0);
+    case "given-away": {
+      const piece = stats.most_given_away?.piece;
+      const undef = stats.given_away_undefended_share?.[piece];
+      return margin(stats.given_away) + (piece !== "knight" ? 15 : 0) +
+        (undef != null ? Math.abs(undef - 40) / 2 : 0);
+    }
+    case "rescue":
+      return Math.abs((100 * (stats.rescue_piece?.count || 0)) / n - 6) * 2 +
+        (stats.rescue_piece?.piece !== "queen" ? 20 : 0);
+    case "favorite-child":
+      return Math.abs(stats.minor_piece_preference?.active_save_gap_pp || 0) * 3;
+    case "bodyguard":
+      return Math.max(0, (stats.bodyguard_piece?.active_save_pct || 70) - 70);
+    case "bishop-colour":
+      return stats.bishop_preference?.striking
+        ? (stats.bishop_preference.share_pct - 50) * 3 : 4;
+    case "protected":
+      return stats.most_protected?.piece !== "knight" ? 25 : 6;
+    case "bishop-pair":
+      return Math.abs((stats.bishop_pair?.intact_at_move20_pct ?? 30) - 30);
+    case "trade-tip":
+      return stats.piece_coaching_tip?.id === "trade_even" ? 5 : 35;
+    case "queen":
+      return Math.abs((stats.queen?.avg_first_move ?? 12.5) - 12.5) * 4 +
+        Math.abs((stats.queen?.out_by_move_10_pct ?? 35) - 35) / 2;
+    case "king":
+      return Math.abs((stats.king?.avg_moves_in_wins ?? 3.5) - 3.5) * 10 +
+        ((stats.king?.max_distance_from_home ?? 7) < 7 ? 10 : 0);
+    case "pawns":
+      return Math.abs((100 * (stats.promotions || 0)) / n - 8) * 2;
+    case "first-capture":
+      return Math.abs((stats.first_capture?.player_first_pct ?? 45) - 45) +
+        Math.abs((stats.first_capture?.avg_move ?? 6.5) - 6.5) * 5;
+    default:
+      return 10;
+  }
+}
+
 export function funCards(stats) {
   const n = stats.games_parsed;
   if (!n) return [];
@@ -1900,7 +2155,13 @@ export function funCards(stats) {
   if (first.avg_move != null) add("first-capture", "First blood",
     `First capture lands around move ${Math.round(first.avg_move)}`,
     `You make it ${Math.round(first.player_first_pct)}% of the time, based on ${fmtN(first.games)} games with a capture.`);
-  return cards;
+  for (const card of cards) {
+    card.distinctiveness = round1(cardDistinctiveness(stats, card));
+  }
+  return cards
+    .map((card, i) => [card, i])
+    .sort((a, b) => b[0].distinctiveness - a[0].distinctiveness || a[1] - b[1])
+    .map(([card]) => card);
 }
 export function funShareText(stats) {
   const cards = stats.cards || funCards(stats);
@@ -2052,7 +2313,9 @@ export function archetypeSignals(games, summary, funStats = null) {
   const longGames = moveCounts.filter((m) => m >= 40).length;
   const openings = new Map();
   for (const g of list) {
-    if (g.opening) openings.set(g.opening, (openings.get(g.opening) || 0) + 1);
+    if (g.opening && !isPlaceholderOpening(g.opening)) {
+      openings.set(g.opening, (openings.get(g.opening) || 0) + 1);
+    }
   }
   const named = [...openings.values()].reduce((a, n) => a + n, 0);
   let effective = null;
@@ -2258,17 +2521,22 @@ export function computeArchetype(signals) {
     : games < ARCHETYPE_MIN_ESTABLISHED ? "provisional" : "established";
   const longComponent = axes.patience.components
     .find((c) => c.id === "long_games")?.score ?? score.patience;
+  /* v0.13 calibration (7-profile audit): Chaos/Surgeon absorbed
+     6/7 primaries at 63/65, so those gates rose to 68/70; rarer
+     labels (Attacker/Fortress/Comeback/Grinder) eased slightly so
+     genuinely extreme axes can win. Night-Owl unchanged: 79%
+     night games must stay Night-Owl. */
   const candidates = [];
-  if (score.aggression >= 60) {
+  if (score.aggression >= 58) {
     candidates.push([score.aggression, "relentless_attacker"]);
   }
-  if (score.patience >= 58 &&
-      0.55 * score.patience + 0.45 * score.resilience >= 62) {
+  if (score.patience >= 55 &&
+      0.55 * score.patience + 0.45 * score.resilience >= 60) {
     candidates.push([round1(0.55 * score.patience
                             + 0.45 * score.resilience), "fortress"]);
   }
-  if (score.precision >= 65) candidates.push([score.precision, "surgeon"]);
-  if (score.resilience >= 68) {
+  if (score.precision >= 70) candidates.push([score.precision, "surgeon"]);
+  if (score.resilience >= 65) {
     candidates.push([score.resilience, "comeback_artist"]);
   }
   if ((s.night_share || 0) >= 55 && (s.timed_games || 0) >= 30) {
@@ -2276,13 +2544,13 @@ export function computeArchetype(signals) {
                             + 0.15 * score.resilience),
                      "night_owl_warrior"]);
   }
-  if (0.6 * score.patience + 0.4 * longComponent >= 62 &&
+  if (0.6 * score.patience + 0.4 * longComponent >= 58 &&
       (s.long_game_share || 0) >= 40 &&
       (s.promotions_per_100 || 0) >= 6.5) {
     candidates.push([round1(0.6 * score.patience
                             + 0.4 * longComponent), "endgame_grinder"]);
   }
-  if (score.chaos >= 63) candidates.push([score.chaos, "chaos_merchant"]);
+  if (score.chaos >= 68) candidates.push([score.chaos, "chaos_merchant"]);
   const order = Object.keys(ARCHETYPES);
   candidates.sort((a, b) => b[0] - a[0]
     || order.indexOf(a[1]) - order.indexOf(b[1]));
@@ -2618,6 +2886,11 @@ export function saveAnalysis(storage, entry) {
   if (existing && existing.savedAt !== entry.savedAt) {
     stored.previousSummary = existing.summary;
     stored.previousSavedAt = existing.savedAt;
+    stored.previousCoach = existing.coach || null;
+    stored.previousPlan = existing.plan || null;
+    stored.previousArchetype = existing.archetype
+      ? { primary: existing.archetype.primary,
+          axes: existing.archetype.axes } : null;
   }
   entries[key] = stored;
   let toWrite = pruneAnalyses(entries, key);
@@ -2723,11 +2996,15 @@ function bestWindow(summary) {
     ? rows.reduce((a, b) => (b.residual_pp > a.residual_pp ? b : a)) : null;
 }
 function leakingOpening(summary) {
-  const rows = (summary?.sections?.by_opening || []).filter((r) => r.n >= 30);
-  return rows.length
-    ? rows.reduce((a, b) => (b.score_pct < a.score_pct ? b : a)) : null;
+  const rows = (summary?.sections?.by_opening || []).filter(
+    (r) => r.n >= 30 && !isPlaceholderOpening(r.label) &&
+      (r.score_pct < 50 || (r.residual_pp ?? 0) <= -5));
+  if (!rows.length) return null;
+  const deficit = (r) => Math.max(50 - r.score_pct, -(r.residual_pp ?? 0));
+  return rows.reduce((a, b) =>
+    (b.n * deficit(b) > a.n * deficit(a) ? b : a));
 }
-export function progressDelta(previous, current) {
+export function progressDelta(previous, current, context = {}) {
   if (!previous?.sections?.overall?.[0] || !current?.sections?.overall?.[0]) {
     return null;
   }
@@ -2737,9 +3014,72 @@ export function progressDelta(previous, current) {
   lines.push(`Points scored ${p0.score_pct.toFixed(1)} → ${c0.score_pct.toFixed(1)} per 100 games (${dPoints >= 0 ? "+" : ""}${dPoints.toFixed(1)}), based on ${c0.n.toLocaleString("en-US")} games now vs ${p0.n.toLocaleString("en-US")} then.`);
   const pb = bestWindow(previous), cb = bestWindow(current);
   if (pb && cb) {
+    const label = cb.residual_pp >= 0 ? "best window" : "least tough window";
     lines.push(pb.label === cb.label
-      ? `Your best window is still ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected, was ${pb.residual_pp >= 0 ? "+" : ""}${pb.residual_pp.toFixed(1)}).`
-      : `Your best window moved from ${pb.label} to ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected).`);
+      ? `Your ${label} is still ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected, was ${pb.residual_pp >= 0 ? "+" : ""}${pb.residual_pp.toFixed(1)}).`
+      : `Your ${label} moved from ${pb.label} to ${cb.label} (${cb.residual_pp >= 0 ? "+" : ""}${cb.residual_pp.toFixed(1)} vs expected).`);
+  }
+  // Previous focus: is the named leak shrinking? (v0.13 progress v2)
+  const prevFocus = context.previousFocus ||
+    focusCandidates(previous)[0] || null;
+  const currCandidates = focusCandidates(current);
+  if (prevFocus) {
+    const now = currCandidates.find((c) =>
+      c.category === prevFocus.category && c.key === prevFocus.key);
+    if (!now) {
+      lines.push(`Previous focus (${prevFocus.label}) no longer clears the leak threshold — resolved or shrunk below naming size. 🎉`);
+    } else {
+      const dImpact = round1(now.impact - (prevFocus.impact ?? now.impact));
+      lines.push(`Previous focus (${prevFocus.label}): about ${(prevFocus.impact ?? 0).toFixed(1)} → ${now.impact.toFixed(1)} points at stake (${dImpact <= 0 ? "shrinking" : "growing"}), based on ${now.n.toLocaleString("en-US")} games in that slice now.`);
+    }
+  }
+  // Emerging leak: a top candidate that was not one before.
+  const prevKeys = new Set(focusCandidates(previous)
+    .map((c) => `${c.category}|${c.key}`));
+  const emerging = currCandidates.find((c) =>
+    !prevKeys.has(`${c.category}|${c.key}`) &&
+    !(prevFocus && c.category === prevFocus.category &&
+      c.key === prevFocus.key));
+  if (emerging) {
+    lines.push(`New leak emerging: ${emerging.label} (about ${emerging.impact.toFixed(1)} points at stake, based on ${emerging.n.toLocaleString("en-US")} games) — it was not a named leak last time.`);
+  }
+  // Plan target hit/miss.
+  const target = context.previousTarget;
+  if (target?.name) {
+    const row = (current.sections.by_opening || [])
+      .find((r) => r.label === target.name);
+    if (row) {
+      lines.push(row.score_pct >= target.goal
+        ? `Target hit: ${target.name} ${target.from.toFixed(1)} → ${row.score_pct.toFixed(1)} points per 100 games (goal ${target.goal.toFixed(1)}, based on ${row.n.toLocaleString("en-US")} games). 🎉`
+        : `Target check: ${target.name} ${target.from.toFixed(1)} → ${row.score_pct.toFixed(1)} points per 100 games (goal ${target.goal.toFixed(1)}, based on ${row.n.toLocaleString("en-US")} games) — not there yet, keep the repair.`);
+    }
+  }
+  // Archetype axis movement.
+  const pa = context.previousAxes, ca = context.currentAxes;
+  if (pa && ca) {
+    let mover = null;
+    for (const k of Object.keys(AXIS_LABELS)) {
+      const a = pa[k]?.score, b = ca[k]?.score;
+      if (a == null || b == null) continue;
+      if (!mover || Math.abs(b - a) > Math.abs(mover.delta)) {
+        mover = { label: AXIS_LABELS[k], from: a, to: b, delta: b - a };
+      }
+    }
+    if (mover && Math.abs(mover.delta) >= 3) {
+      lines.push(`Warrior shift: ${mover.label} ${mover.from} → ${mover.to} (${mover.delta > 0 ? "+" : ""}${mover.delta}) — your fighting style is moving.`);
+    }
+  }
+  // Strength retained/lost.
+  const prevStrengths = context.previousStrengths || [];
+  const currStrengths = context.currentStrengths ||
+    coachSummary(current).strengths.map((x) => x.title);
+  const retained = prevStrengths.filter((x) => currStrengths.includes(x));
+  const lost = prevStrengths.filter((x) => !currStrengths.includes(x));
+  if (retained.length) {
+    lines.push(`Strength retained: ${retained.join("; ")}.`);
+  }
+  if (lost.length) {
+    lines.push(`No longer clearing the strength bar: ${lost.join("; ")} — worth a look, not a verdict.`);
   }
   const pl = leakingOpening(previous), cl = leakingOpening(current);
   if (pl && cl) {
@@ -2747,8 +3087,10 @@ export function progressDelta(previous, current) {
       ? `${cl.label} is still the opening to repair: ${pl.score_pct.toFixed(1)} → ${cl.score_pct.toFixed(1)} points per 100 games.`
       : `The opening to repair changed from ${pl.label} (${pl.score_pct.toFixed(1)}) to ${cl.label} (${cl.score_pct.toFixed(1)} points per 100 games).`);
   }
+  const newGames = Math.max(0, c0.n - p0.n);
   return { lines,
-    note: "Periods overlap, so treat this as a gentle trend, not a before/after experiment." };
+    note: "Periods overlap (same window re-run), so treat this as a gentle trend, not a before/after experiment" +
+      (newGames ? `; roughly ${newGames.toLocaleString("en-US")} more games are in the window than last time.` : ".") };
 }
 export function savedAnalysisStatus(entry, now = new Date()) {
   if (!entry?.savedAt) return { stale: false, retestDue: false, ageDays: null };
@@ -3159,6 +3501,7 @@ if (typeof document !== "undefined") {
   const PIECE_GLYPHS = { K:"♔", Q:"♕", R:"♖", B:"♗", N:"♘", P:"♙",
                          k:"♚", q:"♛", r:"♜", b:"♝", n:"♞", p:"♟" };
   const savedDrills = loadDrillProgress(localStorage);
+  let drillPack = STARTER_DRILLS;
   let drillState = savedDrills
       ? { index: savedDrills.index, score: savedDrills.score,
           answered: Boolean(savedDrills.answered), finished: savedDrills.finished }
@@ -3183,11 +3526,11 @@ if (typeof document !== "undefined") {
     return html + "</div>";
   }
   function drillCard() {
-    const d = STARTER_DRILLS[drillState.index];
+    const d = drillPack[drillState.index];
     if (drillState.finished) {
       return `<article class="card drills"><h2>🎯 Starter drills</h2>
         <p class="drill-done">Pack complete — ${drillState.score} of
-        ${STARTER_DRILLS.length}. No shame in the misses; they are
+        ${drillPack.length}. No shame in the misses; they are
         exactly the reps that build the check.</p>
         <button type="button" id="drill-restart">Run it again</button></article>`;
     }
@@ -3195,7 +3538,7 @@ if (typeof document !== "undefined") {
       <p class="note">Eight defensive positions: hanging pieces and
       forks. Before you answer, run the check: <b>what is en prise,
       and what forks exist after my move?</b></p>
-      <p class="drill-meta">Drill ${drillState.index + 1} of ${STARTER_DRILLS.length}
+      <p class="drill-meta">Drill ${drillState.index + 1} of ${drillPack.length}
         · ${esc(d.motif)} · score ${drillState.score}</p>
       <div class="drill-layout"><div>${boardHtml(d.fen)}</div>
       <div class="drill-side"><p class="drill-prompt">${esc(d.prompt)}</p>
@@ -3225,7 +3568,7 @@ if (typeof document !== "undefined") {
     });
   }
   function wireDrills() {
-    const d = STARTER_DRILLS[drillState.index];
+    const d = drillPack[drillState.index];
     const feedback = $("drill-feedback");
     const finish = (correct, revealed) => {
       if (drillState.answered) return;
@@ -3240,7 +3583,7 @@ if (typeof document !== "undefined") {
         ` <span class="drill-answer">Accepted: ${d.accepted.map(([san]) => esc(san)).join(", ")}.</span>`;
       $("drill-next").classList.remove("hidden");
       $("drill-next").textContent =
-        drillState.index === STARTER_DRILLS.length - 1 ? "Finish pack →" : "Next drill →";
+        drillState.index === drillPack.length - 1 ? "Finish pack →" : "Next drill →";
     };
     $("drill-check")?.addEventListener("click", () => {
       const guess = $("drill-guess").value;
@@ -3252,7 +3595,7 @@ if (typeof document !== "undefined") {
     });
     $("drill-reveal")?.addEventListener("click", () => finish(false, true));
     $("drill-next")?.addEventListener("click", () => {
-      if (drillState.index === STARTER_DRILLS.length - 1) drillState.finished = true;
+      if (drillState.index === drillPack.length - 1) drillState.finished = true;
       else drillState.index += 1;
       drillState.answered = false;
       if (drillState.finished) {
@@ -3524,6 +3867,9 @@ if (typeof document !== "undefined") {
     const engine = options.engine ||
       (games.length ? lichessEngineSummary(games) : null);
     const period = summary.months ? `last ${summary.months} months` : "all history";
+    drillPack = orderStarterDrills(principles?.primary?.id,
+      coachSummary(summary, engine).focus?.category);
+    if (drillState.index >= drillPack.length) drillState.index = 0;
     const navSections = DASHBOARD_SECTIONS
       .filter((s) => s.id !== "section-warrior" || archetype?.primary)
       .map((s) => s.id);
@@ -3646,7 +3992,14 @@ if (typeof document !== "undefined") {
 
   function deltaHtml(entry) {
     if (!entry?.previousSummary) return "";
-    const delta = progressDelta(entry.previousSummary, entry.summary);
+    const delta = progressDelta(entry.previousSummary, entry.summary, {
+      previousFocus: entry.previousCoach?.focusDetail || null,
+      previousTarget: entry.previousPlan?.targetDetail || null,
+      previousAxes: entry.previousArchetype?.axes || null,
+      currentAxes: entry.archetype?.axes || null,
+      previousStrengths: entry.previousCoach?.strengths || [],
+      currentStrengths: entry.coach?.strengths || null,
+    });
     if (!delta) return "";
     const when = entry.previousSavedAt
       ? new Date(entry.previousSavedAt).toLocaleDateString() : "last time";
@@ -3762,6 +4115,8 @@ if (typeof document !== "undefined") {
         games: summary.games, summary, repairs, principles, funStats,
         archetype, engine,
         coach: { focus: coach.focus?.title || null,
+                 focusDetail: coach.focus || null,
+                 strengths: coach.strengths.map((x) => x.title),
                  target: plan.target, retestDate: plan.retestDate },
         plan,
       });

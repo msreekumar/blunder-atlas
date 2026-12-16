@@ -68,12 +68,22 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.12.2 (section navigation: sticky rail / chip bar with scrollspy)
+## Status: v0.13.0 (specificity pass: impact-ranked focus, residual repairs, distinctive personality)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Specificity pass (v0.13)**: from a 7-profile audit — focus is
+  impact-ranked across daypart/opening/colour/format/tilt/king-safety
+  (points left on the table vs your own baseline, runner-up named),
+  opening repairs gate on residual vs expectation so strong players
+  get "below your standard" repairs, accuracy earns strengths,
+  personality cards rank by distinctiveness vs typical anchors,
+  archetype gates recalibrated, drills order by your principle, and
+  progress deltas track previous focus/target/axes/emerging leaks.
+  Placeholder opening names ("Undefined") are never named.
 
 - **Section navigation (v0.12)**: once the dashboard renders, a
   sticky topic nav follows the scroll — a left rail on desktop
