@@ -68,12 +68,21 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.11.0 (piece-stats deepening: favorite child, bishop colour, trade quality)
+## Status: v0.12.0 (section navigation: sticky rail / chip bar with scrollspy)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Section navigation (v0.12)**: once the dashboard renders, a
+  sticky topic nav follows the scroll — a left rail on desktop
+  (≥1024px), a horizontal chip bar on phones — highlighting the
+  section you're reading (Coach, Warrior, Personality, Drills,
+  Repairs, Your week, Numbers) and smooth-scrolling on tap/click,
+  with `prefers-reduced-motion` respected and the active chip kept
+  in view. Keyboard accessible with `aria-current` on the active
+  section; "Numbers" opens the collapsed tables on the way there.
 
 - **Piece-stats deepening (v0.11)**: threatened-piece outcomes
   (moved away / defended / captured next / ignored and survived)

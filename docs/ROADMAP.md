@@ -225,6 +225,17 @@
 - JS/Python parity identical on Manu's 4,090 games (all fields,
   cards, share text)
 
+## v0.12 — Section navigation (shipped)
+- Sticky section nav on the demo dashboard: left rail ≥1024px,
+  horizontal chip bar below that (48px targets, active chip
+  auto-centred), scrollspy via IntersectionObserver with an
+  activation band near the viewport top, smooth scroll respecting
+  prefers-reduced-motion, scroll-margin so the sticky bar never
+  covers headings, aria-current + keyboard-focusable links
+- Nav renders with the dashboard (hidden on landing), rebuilds on
+  re-render/restore with the old observer disconnected; Warrior
+  entry omitted when no archetype; Numbers opens the details
+
 ## Phase 2 — the gym floor (next)
 - Board viewer for blunder/drill positions in the dashboard
 - Opening-repair packs from leaking lines; session rules + streaks

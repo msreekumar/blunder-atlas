@@ -62,6 +62,9 @@ import {
   formatMoveSequence,
   analysisKey,
   compareSourceFromSearch,
+  DASHBOARD_SECTIONS,
+  pickActiveSectionId,
+  sectionNavHtml,
 } from "../../docs/app.js";
 import { readFileSync } from "node:fs";
 
@@ -1023,4 +1026,49 @@ test("computeFunStats v0.11: favorite child bishop vs knight", () => {
   const card = s.cards.find((c) => c.id === "favorite-child");
   assert.match(card.headline, /favorite child/);
   assert.match(card.detail, /worth the same/);
+});
+
+/* Section navigation (v0.12): order, scrollspy pick, nav markup. */
+test("dashboard sections match render order", () => {
+  assert.deepEqual(DASHBOARD_SECTIONS.map((s) => s.id), [
+    "section-coach", "section-warrior", "section-personality",
+    "section-drills", "section-repairs", "section-week",
+    "section-numbers",
+  ]);
+  assert.deepEqual(DASHBOARD_SECTIONS.map((s) => s.label), [
+    "Coach", "Warrior", "Personality", "Drills", "Repairs",
+    "Your week", "Numbers",
+  ]);
+});
+
+test("pickActiveSectionId: first visible in order, else previous", () => {
+  assert.equal(
+    pickActiveSectionId(new Set(["section-drills", "section-coach"])),
+    "section-coach");
+  assert.equal(
+    pickActiveSectionId(["section-numbers", "section-week"],
+                        "section-coach"),
+    "section-week");
+  assert.equal(pickActiveSectionId(new Set(), "section-drills"),
+               "section-drills");
+  assert.equal(pickActiveSectionId([], null), null);
+  assert.equal(pickActiveSectionId(null, "section-coach"),
+               "section-coach");
+});
+
+test("sectionNavHtml: links, one aria-current, availability filter", () => {
+  const html = sectionNavHtml("section-drills");
+  assert.match(html, /<nav id="section-nav"/);
+  assert.match(html, /aria-label="Dashboard sections"/);
+  for (const s of DASHBOARD_SECTIONS) {
+    assert.match(html, new RegExp(`href="#${s.id}"`));
+    assert.match(html, new RegExp(`data-section-link="${s.id}"`));
+  }
+  assert.equal((html.match(/aria-current="true"/g) || []).length, 1);
+  assert.match(html, /data-section-link="section-drills" class="active"/);
+  const noWarrior = sectionNavHtml("section-coach",
+    DASHBOARD_SECTIONS.map((s) => s.id)
+      .filter((id) => id !== "section-warrior"));
+  assert.doesNotMatch(noWarrior, /section-warrior/);
+  assert.match(noWarrior, /data-section-link="section-coach" class="active"/);
 });

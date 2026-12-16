@@ -2927,6 +2927,50 @@ export async function fetchGamesForSource(source, username, months, opts = {}) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Dashboard section navigation (v0.12): sticky rail on desktop,     */
+/* sticky chip bar on mobile, scrollspy via IntersectionObserver.    */
+/* Order matches render(): coach, warrior, personality, drills,      */
+/* repairs, week, numbers. ("Our deal" sits between week and         */
+/* numbers without its own entry — week stays lit through it.)       */
+/* ------------------------------------------------------------------ */
+export const DASHBOARD_SECTIONS = [
+  { id: "section-coach", label: "Coach", icon: "💬" },
+  { id: "section-warrior", label: "Warrior", icon: "⚔️" },
+  { id: "section-personality", label: "Personality", icon: "🎉" },
+  { id: "section-drills", label: "Drills", icon: "🎯" },
+  { id: "section-repairs", label: "Repairs", icon: "♟" },
+  { id: "section-week", label: "Your week", icon: "📅" },
+  { id: "section-numbers", label: "Numbers", icon: "🔢" },
+];
+
+/* First visible section in dashboard order wins; when none is in
+   the activation band (fast scroll, gap between cards) keep the
+   previous highlight rather than flickering to nothing. */
+export function pickActiveSectionId(visibleIds, previousId = null,
+                                    sections = DASHBOARD_SECTIONS) {
+  const visible = visibleIds instanceof Set
+    ? visibleIds : new Set(visibleIds || []);
+  for (const s of sections) {
+    if (visible.has(s.id)) return s.id;
+  }
+  return previousId || null;
+}
+
+export function sectionNavHtml(activeId = DASHBOARD_SECTIONS[0].id,
+                               availableIds = null) {
+  const available = availableIds ? new Set(availableIds) : null;
+  const links = DASHBOARD_SECTIONS
+    .filter((s) => !available || available.has(s.id))
+    .map((s) => `<a href="#${s.id}" data-section-link="${s.id}"` +
+      (s.id === activeId
+        ? ` class="active" aria-current="true"` : "") +
+      `><span aria-hidden="true">${s.icon}</span>${s.label}</a>`)
+    .join("");
+  return `<nav id="section-nav" class="section-nav" ` +
+    `aria-label="Dashboard sections" data-active="${activeId}">${links}</nav>`;
+}
+
+/* ------------------------------------------------------------------ */
 /* Browser UI (skipped under Node)                                     */
 /* ------------------------------------------------------------------ */
 if (typeof document !== "undefined") {
@@ -3060,7 +3104,7 @@ if (typeof document !== "undefined") {
       `real engine numbers right in the browser, no local Stockfish ` +
       `needed. It only covers games analyzed on Lichess, so treat it ` +
       `as a snapshot of those, not every game.</p></div>` : "";
-    return `<article class="card coach"><p class="coach-eyebrow">💬 From your coach</p>
+    return `<article class="card coach dash-section" id="section-coach" tabindex="-1"><p class="coach-eyebrow">💬 From your coach</p>
       <h2>${esc(c.headline)}</h2>
       <h3 class="strengths-h">What's already working</h3>${strengths}${focus}${engineBox}${principlesHtml(chosenPrinciples)}</article>`;
   }
@@ -3082,7 +3126,7 @@ if (typeof document !== "undefined") {
         <span><b>${esc(a.text)}</b><small>${esc(a.why)}</small></span>
       </label></li>`).join("");
     const done = actions.filter((a) => saved[a.id]).length;
-    return `<article class="card week"><h2>📅 Your week</h2>
+    return `<article class="card week dash-section" id="section-week" tabindex="-1"><h2>📅 Your week</h2>
       <p class="note">Small, concrete, checkable. Tick them off — this
       browser remembers for ${esc(summary.player)}.</p>
       <p class="week-progress" id="week-progress">${done} of ${actions.length} done</p>
@@ -3091,7 +3135,7 @@ if (typeof document !== "undefined") {
 
   function openingRepairCards(repairs) {
     if (!repairs.length) {
-      return `<article class="card"><h2>♟ Opening repairs</h2>
+      return `<article class="card dash-section" id="section-repairs" tabindex="-1"><h2>♟ Opening repairs</h2>
         <p>No opening with enough games is clearly leaking right now.
         Keep trusting your repertoire and spend the week on the
         pre-move check instead.</p></article>`;
@@ -3107,7 +3151,7 @@ if (typeof document !== "undefined") {
         r.sampleGames.map((url, i) =>
           `<a href="${esc(url)}" target="_blank" rel="noopener">game ${i + 1}</a>`).join(" · ") + "</p>" : ""}
       </article>`).join("");
-    return `<section class="repairs"><h2 class="section-title">♟ Opening repairs</h2>
+    return `<section class="repairs dash-section" id="section-repairs" tabindex="-1"><h2 class="section-title">♟ Opening repairs</h2>
       <p class="section-note">Not a new repertoire — one idea per line,
       from your own losses.</p><div class="repair-grid">${cards}</div></section>`;
   }
@@ -3230,14 +3274,14 @@ if (typeof document !== "undefined") {
 
   function funCard(funStats) {
     if (!funStats?.cards?.length) {
-      return `<article class="card fun"><h2>🎉 Your piece personality</h2>
+      return `<article class="card fun dash-section" id="section-personality" tabindex="-1"><h2>🎉 Your piece personality</h2>
         <p>Refresh your review and this fills with the joyful layer:
         your workhorse piece, the one you give away most, your rescue
         piece, queen adventures and king walks — from your own games.</p></article>`;
     }
     const cards = funStats.cards.map((c) => `<div class="fun-chip">
       <b>${esc(c.headline)}</b><span>${esc(c.detail)}</span></div>`).join("");
-    return `<article class="card fun"><h2>🎉 Your piece personality</h2>
+    return `<article class="card fun dash-section" id="section-personality" tabindex="-1"><h2>🎉 Your piece personality</h2>
       <p class="note">The joyful layer — which pieces you love, lose,
       protect and win with. Smile, then run the en-prise check for the
       one you give away.</p>
@@ -3289,7 +3333,7 @@ if (typeof document !== "undefined") {
       ? `<p class="compare-note">⚔️ Comparing with <b>${esc(compareVs)}</b>:
          send them your card and ask for theirs — axes side by side
          is where the fun is.</p>` : "";
-    return `<article class="card archetype">
+    return `<article class="card archetype dash-section" id="section-warrior" tabindex="-1">
       <p class="coach-eyebrow">⚔️ Your warrior personality</p>
       <h2>${esc(primary.glyph)} ${esc(primary.title)}</h2>
       ${secondary ? `<p class="streak">with a streak of
@@ -3398,6 +3442,75 @@ if (typeof document !== "undefined") {
       "</dl></article>";
   }
 
+  /* Scrollspy + click navigation for the section rail/chip bar.
+     Rebuilt on every render (fresh analysis or restored review);
+     the previous observer is disconnected so stale sections from
+     an earlier render never light the nav. */
+  let sectionObserver = null;
+  function reducedMotion() {
+    return typeof matchMedia !== "undefined" &&
+      matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+  function setActiveSection(id, { scrollChip = true } = {}) {
+    const nav = $("section-nav");
+    if (!nav || !id) return;
+    nav.dataset.active = id;
+    let activeLink = null;
+    nav.querySelectorAll("[data-section-link]").forEach((link) => {
+      const on = link.dataset.sectionLink === id;
+      link.classList.toggle("active", on);
+      if (on) { link.setAttribute("aria-current", "true"); activeLink = link; }
+      else link.removeAttribute("aria-current");
+    });
+    /* On mobile the chip bar scrolls horizontally; keep the active
+       chip centred without moving the page itself. On desktop the
+       rail doesn't overflow, so this is a no-op. */
+    if (scrollChip && activeLink && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollTo({
+        left: activeLink.offsetLeft -
+          (nav.clientWidth - activeLink.offsetWidth) / 2,
+        behavior: reducedMotion() ? "auto" : "smooth",
+      });
+    }
+  }
+  function wireSectionNav() {
+    sectionObserver?.disconnect();
+    sectionObserver = null;
+    const nav = $("section-nav");
+    if (!nav) return;
+    nav.querySelectorAll("[data-section-link]").forEach((link) => {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        const id = link.dataset.sectionLink;
+        const target = $(id);
+        if (!target) return;
+        if (target.tagName === "DETAILS") target.open = true;
+        setActiveSection(id);
+        target.scrollIntoView({
+          behavior: reducedMotion() ? "auto" : "smooth",
+          block: "start",
+        });
+        try { history.replaceState(null, "", `#${id}`); } catch { /* file:// */ }
+        target.focus?.({ preventScroll: true });
+      });
+    });
+    setActiveSection("section-coach", { scrollChip: false });
+    if (typeof IntersectionObserver === "undefined") return;
+    const visible = new Set();
+    sectionObserver = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target.id);
+        else visible.delete(entry.target.id);
+      }
+      const next = pickActiveSectionId(visible, nav.dataset.active);
+      if (next && next !== nav.dataset.active) setActiveSection(next);
+    }, { rootMargin: "-18% 0px -72% 0px", threshold: 0 });
+    DASHBOARD_SECTIONS.forEach((s) => {
+      const el = $(s.id);
+      if (el) sectionObserver.observe(el);
+    });
+  }
+
   function render(summary, games = [], options = {}) {
     const s = summary.sections;
     const o = s.overall[0];
@@ -3411,7 +3524,13 @@ if (typeof document !== "undefined") {
     const engine = options.engine ||
       (games.length ? lichessEngineSummary(games) : null);
     const period = summary.months ? `last ${summary.months} months` : "all history";
+    const navSections = DASHBOARD_SECTIONS
+      .filter((s) => s.id !== "section-warrior" || archetype?.primary)
+      .map((s) => s.id);
     $("dashboard").innerHTML = `
+      <div class="dash-layout">
+      ${sectionNavHtml("section-coach", navSections)}
+      <div class="dash-content">
       <div class="dash-head">
         <h2>Welcome back, ${esc(summary.player)}</h2>
         <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
@@ -3424,11 +3543,11 @@ if (typeof document !== "undefined") {
       ${shareCardSection(archetype, funStats, summary.player,
                           options.compareVs || compareVs)}
       ${funCard(funStats)}
-      <div id="drills-slot">${drillCard()}</div>
+      <div id="section-drills" class="dash-section" tabindex="-1"><div id="drills-slot">${drillCard()}</div></div>
       ${openingRepairCards(repairs)}
       ${weekCard(summary, repairs, principles)}
       ${accountabilityCard(summary, repairs, options.plan || null)}
-      <details class="numbers">
+      <details class="numbers dash-section" id="section-numbers" tabindex="-1">
         <summary>See the numbers behind this</summary>
         <p class="note">Every table the coach read, in plain language.
         Patterns are correlations, not causes. ⚠ means based on few
@@ -3483,9 +3602,12 @@ if (typeof document !== "undefined") {
             ${bucketTable(s.by_daypart_time_class, { residual: true })}</article>
         </div>
         ${glossaryCard()}
-      </details>`;
+      </details>
+      </div>
+      </div>`;
     $("dashboard").classList.remove("hidden");
     $("empty").classList.add("hidden");
+    wireSectionNav();
     wireDrills();
     wireFunShare(funStats, archetype, summary.player, summary.source);
     wireShareCard(archetype, funStats, summary.player, summary.source);
