@@ -68,7 +68,7 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.12.0 (section navigation: sticky rail / chip bar with scrollspy)
+## Status: v0.12.1 (section navigation: sticky rail / chip bar with scrollspy)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
