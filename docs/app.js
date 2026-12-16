@@ -3532,7 +3532,7 @@ if (typeof document !== "undefined") {
       ${sectionNavHtml("section-coach", navSections)}
       <div class="dash-content">
       <div class="dash-head">
-        <h2>Welcome back, ${esc(summary.player)}</h2>
+        <h2>${options.restored ? "Welcome back" : "Meet your coach"}, ${esc(summary.player)}</h2>
         <span class="meta">based on ${fmt(summary.games)} games · ${period} ·
           ${esc(sourceLabel(summary.source))}${summary.capped
             ? ` · newest ${fmt(summary.cap)} games (cap)` : ""} ·
@@ -3725,6 +3725,7 @@ if (typeof document !== "undefined") {
     const bar = $("progress-bar");
     const label = $("progress-label");
     status.classList.remove("hidden");
+    status.scrollIntoView({ behavior: "smooth", block: "center" });
     bar.style.width = "4%";
     label.textContent = `Fetching public ${sourceLabel(source)} games for ${username}…`;
     $("submit").disabled = true;
@@ -3766,7 +3767,7 @@ if (typeof document !== "undefined") {
       });
       render(summary, games, { repairs, plan, principles, funStats,
         archetype, engine, deltaHtml: deltaHtml(saved.entry) });
-      showWelcome(saved.ok ? saved.entry : null);
+      $("welcome").classList.add("hidden"); $("welcome").innerHTML = "";
       if (!saved.ok) {
         $("welcome").innerHTML =
           `<p>Your review is ready, but this browser could not save ` +
@@ -3845,7 +3846,7 @@ if (typeof document !== "undefined") {
         funStats: entry.funStats || null,
         archetype: entry.archetype || null,
         engine: entry.engine || null,
-        deltaHtml: deltaHtml(entry) });
+        deltaHtml: deltaHtml(entry), restored: true });
       showWelcome(entry);
     }
   }
