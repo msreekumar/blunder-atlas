@@ -249,3 +249,7 @@ def test_favorite_child_bishop_vs_knight():
     card = next(c for c in s["cards"] if c["id"] == "favorite-child")
     assert "favorite child" in card["headline"]
     assert "worth the same" in card["detail"]
+    # Share card uses the short headline: both percentages, one line.
+    assert "100%" in card["short_headline"]
+    assert "50%" in card["short_headline"]
+    assert len(card["short_headline"]) <= 54

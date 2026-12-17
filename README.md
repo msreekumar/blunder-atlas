@@ -68,12 +68,17 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.13.0 (specificity pass: impact-ranked focus, residual repairs, distinctive personality)
+## Status: v0.13.1 (share-card headline fix on the v0.13 specificity pass)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Share-card fix (v0.13.1)**: the warrior personality card now uses
+  a short favorite-child headline (both save percentages, one line)
+  instead of ellipsis-truncating the full headline mid-thought, with
+  stepwise font shrink and word-boundary truncation as a safety net.
 
 - **Specificity pass (v0.13)**: from a 7-profile audit — focus is
   impact-ranked across daypart/opening/colour/format/tilt/king-safety

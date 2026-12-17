@@ -1026,6 +1026,12 @@ test("computeFunStats v0.11: favorite child bishop vs knight", () => {
   const card = s.cards.find((c) => c.id === "favorite-child");
   assert.match(card.headline, /favorite child/);
   assert.match(card.detail, /worth the same/);
+  // Share card uses the short headline: both percentages, fits one line.
+  assert.ok(card.short_headline);
+  assert.match(card.short_headline, /100%/);
+  assert.match(card.short_headline, /50%/);
+  assert.ok(card.short_headline.length <= 54,
+            card.short_headline);
 });
 
 /* Section navigation (v0.12): order, scrollspy pick, nav markup. */

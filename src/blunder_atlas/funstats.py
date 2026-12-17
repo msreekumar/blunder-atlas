@@ -881,10 +881,13 @@ def fun_cards(stats: dict) -> list[dict]:
         return []
     cards = []
 
-    def add(card_id, title, headline, detail):
-        cards.append({"id": card_id, "title": title,
-                      "headline": headline, "detail": detail,
-                      "based_on_games": n})
+    def add(card_id, title, headline, detail, short_headline=None):
+        card = {"id": card_id, "title": title,
+                "headline": headline, "detail": detail,
+                "based_on_games": n}
+        if short_headline is not None:
+            card["short_headline"] = short_headline
+        cards.append(card)
 
     fav = stats.get("favorite_piece")
     if fav:
@@ -934,6 +937,18 @@ def fun_cards(stats: dict) -> list[dict]:
         else:
             headline = ("Your bishop and knight get equal "
                         "bodyguard duty")
+        if minor["favorite"] == "bishop":
+            short_headline = (
+                f"You save bishops {b['active_save_pct']:.0f}%, "
+                f"knights {k['active_save_pct']:.0f}% "
+                f"— favorite child")
+        elif minor["favorite"] == "knight":
+            short_headline = (
+                f"You save knights {k['active_save_pct']:.0f}%, "
+                f"bishops {b['active_save_pct']:.0f}% "
+                f"— favorite child")
+        else:
+            short_headline = headline
         add("favorite-child", "Favorite child", headline,
             f"Bishop and knight are worth the same, so this is "
             f"preference, not value: threatened "
@@ -952,7 +967,8 @@ def fun_cards(stats: dict) -> list[dict]:
                else "never captured")
             + ". (Queen and "
             f"rook save rates are in the details — of course you "
-            f"save those, they're worth more.)")
+            f"save those, they're worth more.)",
+            short_headline=short_headline)
     else:
         bodyguard = stats.get("bodyguard_piece")
         if bodyguard:

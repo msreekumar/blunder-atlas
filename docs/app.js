@@ -2072,8 +2072,9 @@ export function funCards(stats) {
   if (!n) return [];
   const cards = [];
   const fmtN = (x) => Number(x).toLocaleString("en-US");
-  const add = (id, title, headline, detail) =>
-    cards.push({ id, title, headline, detail, based_on_games: n });
+  const add = (id, title, headline, detail, extra = {}) =>
+    cards.push({ id, title, headline, detail, based_on_games: n,
+                 ...extra });
   const fav = stats.favorite_piece;
   if (fav) add("favorite", "Your workhorse",
     `Your ${fav.piece} is your favorite piece`,
@@ -2098,8 +2099,13 @@ export function funCards(stats) {
       : minor.favorite === "knight"
       ? `You save your knight ${Math.round(k.active_save_pct)}% under threat but your bishop only ${Math.round(b.active_save_pct)}% — we know who the favorite child is`
       : "Your bishop and knight get equal bodyguard duty";
+    const shortHeadline = minor.favorite === "bishop"
+      ? `You save bishops ${Math.round(b.active_save_pct)}%, knights ${Math.round(k.active_save_pct)}% — favorite child`
+      : minor.favorite === "knight"
+      ? `You save knights ${Math.round(k.active_save_pct)}%, bishops ${Math.round(b.active_save_pct)}% — favorite child`
+      : headline;
     add("favorite-child", "Favorite child", headline,
-      `Bishop and knight are worth the same, so this is preference, not value: threatened ${fmtN(b.threats)} vs ${fmtN(k.threats)} times across ${fmtN(n)} games, actively saved ${Math.round(b.active_save_pct)}% vs ${Math.round(k.active_save_pct)}%, surviving the next move ${Math.round(b.survival_pct)}% vs ${Math.round(k.survival_pct)}%. Given away with no defender: bishop ${b.given_away_undefended_share != null ? `${Math.round(b.given_away_undefended_share)}% of its captures` : "never captured"}, knight ${k.given_away_undefended_share != null ? `${Math.round(k.given_away_undefended_share)}%` : "never captured"}. (Queen and rook save rates are in the details — of course you save those, they're worth more.)`);
+      `Bishop and knight are worth the same, so this is preference, not value: threatened ${fmtN(b.threats)} vs ${fmtN(k.threats)} times across ${fmtN(n)} games, actively saved ${Math.round(b.active_save_pct)}% vs ${Math.round(k.active_save_pct)}%, surviving the next move ${Math.round(b.survival_pct)}% vs ${Math.round(k.survival_pct)}%. Given away with no defender: bishop ${b.given_away_undefended_share != null ? `${Math.round(b.given_away_undefended_share)}% of its captures` : "never captured"}, knight ${k.given_away_undefended_share != null ? `${Math.round(k.given_away_undefended_share)}%` : "never captured"}. (Queen and rook save rates are in the details — of course you save those, they're worth more.)`, { short_headline: shortHeadline });
   } else if (stats.bodyguard_piece) {
     const bodyguard = stats.bodyguard_piece;
     add("bodyguard", "Bodyguard piece",
@@ -2748,7 +2754,6 @@ export function drawShareCard(canvas, archetype, funStats = null,
   ctx.fillText("MY PIECE PERSONALITY", left, y);
   y += 48;
   ctx.fillStyle = ink;
-  ctx.font = "400 34px system-ui, sans-serif";
   const glyph = (card) => {
     for (const name of Object.keys(FUN_GLYPHS)) {
       if (card.headline.includes(name)) return FUN_GLYPHS[name];
@@ -2756,9 +2761,22 @@ export function drawShareCard(canvas, archetype, funStats = null,
     return "♟";
   };
   for (const card of (funStats?.cards || []).slice(0, 3)) {
-    let text = `${glyph(card)} ${card.headline}`;
-    while (ctx.measureText(text).width > width && text.length > 4) {
-      text = text.slice(0, -2).trimEnd() + "…";
+    let text = `${glyph(card)} ${card.short_headline || card.headline}`;
+    // Shrink stepwise before truncating; truncate only at a word
+    // boundary so a headline never ends mid-thought/mid-word.
+    for (const size of [34, 32, 30, 28]) {
+      ctx.font = `400 ${size}px system-ui, sans-serif`;
+      if (ctx.measureText(text).width <= width) break;
+    }
+    if (ctx.measureText(text).width > width) {
+      const words = text.split(" ");
+      let fitted = "";
+      for (const word of words) {
+        const candidate = fitted ? `${fitted} ${word}` : word;
+        if (ctx.measureText(`${candidate}…`).width > width) break;
+        fitted = candidate;
+      }
+      text = fitted ? `${fitted}…` : "…";
     }
     ctx.fillText(text, left, y);
     y += 50;
