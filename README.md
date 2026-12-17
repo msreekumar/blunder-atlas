@@ -68,12 +68,20 @@ Strengths are only claimed when the data earns them, mistakes are framed
 as patterns to train, and focus areas are shown in warm amber — never
 red-shaming. Every report ends with the same glossary.
 
-## Status: v0.13.1 (share-card headline fix on the v0.13 specificity pass)
+## Status: v0.13.2 (share UX: copy compare link / card image)
 
 ![How Blunder Atlas works: enter a username, fetch public archives,
 analyze patterns, see the dashboard](docs/preview-flow.svg)
 
 Working now:
+
+- **Share UX (v0.13.2)**: dedicated **Copy compare link** (only the
+  `?vs=` URL, also shown in a selectable field), **Copy card image**
+  puts the PNG on the clipboard for pasting into WhatsApp Web /
+  LinkedIn where the browser supports it (honestly labelled
+  "downloads instead" where it doesn't), **Share my card** keeps
+  file-capable Web Share and on desktop falls back to copy-image
+  then download, and the text button is labelled **Copy share text**.
 
 - **Share-card fix (v0.13.1)**: the warrior personality card now uses
   a short favorite-child headline (both save percentages, one line)

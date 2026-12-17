@@ -47,6 +47,11 @@ import {
   archetypeSignals,
   archetypeForGames,
   personalityShareText,
+  compareLink,
+  canCopyPngToClipboard,
+  copyPngBlobToClipboard,
+  copyCardImageLabel,
+  canShareCardFile,
   comparePromptFromSearch,
   drawShareCard,
   wrapCanvasText,
@@ -730,6 +735,56 @@ test("share card: canvas draws at portrait size, text wraps", () => {
   assert.ok(texts.some((t) => t === "Aggression"));
   assert.deepEqual(wrapCanvasText(ctx, "one two three four", 130),
                    ["one two", "three", "four"]);
+});
+
+test("share UX: compare link, PNG clipboard copy, honest labels", async () => {
+  assert.equal(compareLink("Hero"),
+    "https://msreekumar.github.io/blunder-atlas/?vs=Hero");
+  assert.equal(compareLink("Hero", "lichess"),
+    "https://msreekumar.github.io/blunder-atlas/?vs=Hero&src=lichess");
+  assert.equal(compareLink(null),
+    "https://msreekumar.github.io/blunder-atlas/");
+  // Compare link is only the URL — none of the share text rides along.
+  assert.doesNotMatch(compareLink("Hero"), /Night-Owl|Compare yours/);
+
+  class FakeClipboardItem {
+    constructor(data) { this.data = data; }
+    static supports(type) { return type === "image/png"; }
+  }
+  const written = [];
+  const nav = { clipboard: { write: async (items) => written.push(items) } };
+  assert.equal(canCopyPngToClipboard(nav, FakeClipboardItem), true);
+  assert.equal(canCopyPngToClipboard({}, FakeClipboardItem), false);
+  assert.equal(canCopyPngToClipboard(nav, null), false);
+  class NoPngItem { static supports() { return false; } }
+  assert.equal(canCopyPngToClipboard(nav, NoPngItem), false);
+
+  const blob = new Blob(["png"], { type: "image/png" });
+  assert.equal(await copyPngBlobToClipboard(blob, nav, FakeClipboardItem),
+               true);
+  assert.equal(written.length, 1);
+  assert.equal(written[0][0].data["image/png"], blob);
+  // Promise-valued item (Safari user-activation path) also works.
+  assert.equal(await copyPngBlobToClipboard(
+    Promise.resolve(blob), nav, FakeClipboardItem), true);
+  // Unsupported / rejecting clipboard -> false, caller downloads.
+  assert.equal(await copyPngBlobToClipboard(blob, {}, FakeClipboardItem),
+               false);
+  const denying = { clipboard: { write: async () => { throw new Error("no"); } } };
+  assert.equal(await copyPngBlobToClipboard(blob, denying, FakeClipboardItem),
+               false);
+
+  assert.equal(copyCardImageLabel(true), "Copy card image");
+  assert.match(copyCardImageLabel(false), /downloads instead/);
+
+  const file = { name: "card.png" };
+  assert.equal(canShareCardFile(
+    { share() {}, canShare: ({ files }) => files[0] === file }, file), true);
+  assert.equal(canShareCardFile({ share() {}, canShare: () => false }, file),
+               false);
+  assert.equal(canShareCardFile({}, file), false);
+  assert.equal(canShareCardFile(
+    { share() {}, canShare() { throw new Error("no"); } }, file), false);
 });
 
 test("archetype persists in returning-visitor storage", () => {

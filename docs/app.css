@@ -241,6 +241,9 @@ details.numbers summary{min-height:48px;display:flex;align-items:center;
 .compare-prompt p{margin:0}
 .share-preview{max-width:460px;margin:1rem auto}
 .share-preview canvas{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line)}
+.compare-link-row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;justify-content:center;margin:0 auto .8rem;max-width:720px}
+.compare-link-row label{font-weight:800}
+.compare-link-row input{flex:1 1 280px;min-width:0;padding:.65rem .8rem;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font:inherit}
 .share-actions{display:flex;gap:.7rem;flex-wrap:wrap;justify-content:center}
 @media (max-width:640px){
   .axis-row{grid-template-columns:96px 1fr 2.2rem;gap:.5rem}

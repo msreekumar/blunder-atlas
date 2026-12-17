@@ -2595,6 +2595,51 @@ export function archetypeForSummary(summary, funStats = null) {
     archetypeSignalsFromSummary(summary, funStats));
 }
 
+export function compareLink(username = null, source = "chesscom") {
+  return SITE_URL + (username
+    ? `?vs=${encodeURIComponent(username)}` +
+      (normalizeSource(source) === "lichess" ? "&src=lichess" : "")
+    : "");
+}
+
+/* Desktop browsers often have no file-capable Web Share, but Chrome /
+   Edge (and Safari 13.1+) can put a PNG on the clipboard for pasting
+   into WhatsApp Web / LinkedIn. Detect that honestly: clipboard.write
+   plus ClipboardItem, respecting ClipboardItem.supports when present. */
+export function canCopyPngToClipboard(
+    nav = typeof navigator !== "undefined" ? navigator : null,
+    ClipboardItemCtor = typeof ClipboardItem !== "undefined"
+      ? ClipboardItem : null) {
+  if (!nav?.clipboard?.write || !ClipboardItemCtor) return false;
+  try {
+    return typeof ClipboardItemCtor.supports !== "function" ||
+      ClipboardItemCtor.supports("image/png");
+  } catch { return false; }
+}
+export async function copyPngBlobToClipboard(blobOrPromise, nav, ctor) {
+  const clipboardNav = nav === undefined
+    ? (typeof navigator !== "undefined" ? navigator : null) : nav;
+  const ClipboardItemCtor = ctor === undefined
+    ? (typeof ClipboardItem !== "undefined" ? ClipboardItem : null) : ctor;
+  if (!canCopyPngToClipboard(clipboardNav, ClipboardItemCtor)) return false;
+  try {
+    /* Passing the promise (not an awaited blob) keeps the write inside
+       the click's user-activation window where Safari requires it. */
+    await clipboardNav.clipboard.write([
+      new ClipboardItemCtor({ "image/png": blobOrPromise })]);
+    return true;
+  } catch { return false; }
+}
+export function copyCardImageLabel(canCopy) {
+  return canCopy ? "Copy card image"
+    : "Copy card image (downloads instead)";
+}
+export function canShareCardFile(nav, file) {
+  try {
+    return Boolean(file && nav?.share && nav?.canShare?.({ files: [file] }));
+  } catch { return false; }
+}
+
 export function personalityShareText(archetype, funStats = null,
                                      username = null, source = "chesscom") {
   const primary = archetype.primary;
@@ -2614,10 +2659,7 @@ export function personalityShareText(archetype, funStats = null,
   };
   lines.push(...(funStats?.cards || []).slice(0, 3)
     .map((c) => `${glyph(c)} ${c.headline}`));
-  const link = SITE_URL + (username
-    ? `?vs=${encodeURIComponent(username)}` +
-      (normalizeSource(source) === "lichess" ? "&src=lichess" : "")
-    : "");
+  const link = compareLink(username, source);
   lines.push(`Compare yours — what's your warrior personality? ${link}`);
   lines.push("Blunder Atlas — your personal chess coach, trained on your own games.");
   return lines.join("\n");
@@ -3668,7 +3710,7 @@ if (typeof document !== "undefined") {
   }
 
   function shareCardSection(archetype, funStats, username,
-                            compareVs = null) {
+                            compareVs = null, source = "chesscom") {
     if (!archetype?.primary) return "";
     const primary = archetype.primary;
     const secondary = archetype.secondary;
@@ -3711,10 +3753,18 @@ if (typeof document !== "undefined") {
           height="${SHARE_CARD_HEIGHT}" role="img"
           aria-label="Shareable warrior personality card for ${esc(username || "you")}"></canvas>
       </div>
+      <div class="compare-link-row">
+        <label for="compare-link">Compare link</label>
+        <input id="compare-link" type="text" readonly
+          value="${esc(compareLink(username, source))}"
+          aria-label="Compare link to copy and send to a friend">
+        <button type="button" id="copy-compare-link" class="secondary">Copy compare link</button>
+      </div>
       <div class="share-actions">
         <button type="button" id="share-card">Share my card</button>
+        <button type="button" id="copy-card-image" class="secondary">Copy card image</button>
         <button type="button" id="download-card" class="secondary">Download PNG</button>
-        <button type="button" id="copy-personality" class="secondary">Copy text</button>
+        <button type="button" id="copy-personality" class="secondary">Copy share text</button>
       </div>
       <p id="share-status" class="note" aria-live="polite"></p>
     </article>`;
@@ -3741,48 +3791,103 @@ if (typeof document !== "undefined") {
     catch { /* preview is decorative; buttons report failures */ }
     const status = $("share-status");
     const text = personalityShareText(archetype, funStats, username, source);
+    const link = compareLink(username, source);
     const filename = `blunder-atlas-${String(username || "warrior")
       .replace(/[^A-Za-z0-9_-]/g, "") || "warrior"}-personality.png`;
+    const copyImageBtn = $("copy-card-image");
+    if (copyImageBtn) {
+      const canCopy = canCopyPngToClipboard();
+      copyImageBtn.textContent = copyCardImageLabel(canCopy);
+      copyImageBtn.title = canCopy
+        ? "Copy the PNG so you can paste it into WhatsApp Web, LinkedIn, etc."
+        : "This browser can't copy PNGs to the clipboard, so this downloads the PNG instead.";
+    }
+    /* Returns true when the PNG is on the clipboard, ready to paste.
+       Starts the clipboard write before awaiting the blob so the
+       click's user activation is still valid. Falls back to a
+       download (with an explanatory status) when unsupported. */
+    async function copyCardImageOrDownload() {
+      const blobPromise = shareCardBlob(canvas);
+      if (await copyPngBlobToClipboard(blobPromise)) {
+        status.textContent =
+          "Card image copied — paste it into WhatsApp Web, LinkedIn, or anywhere (Ctrl/Cmd+V).";
+        return true;
+      }
+      const blob = await blobPromise;
+      if (blob) {
+        downloadBlob(blob, filename);
+        status.textContent =
+          "This browser can't copy the card image, so the PNG downloaded instead — attach it where you want to post.";
+      } else {
+        status.textContent =
+          "PNG isn't available in this browser; copy the share text instead.";
+      }
+      return false;
+    }
     $("share-card")?.addEventListener("click", async () => {
+      /* Probe file-share support synchronously with a dummy file so
+         the desktop copy path still runs inside the click gesture. */
+      const probe = typeof File !== "undefined"
+        ? new File([], filename, { type: "image/png" }) : null;
+      if (!canShareCardFile(navigator, probe)) {
+        await copyCardImageOrDownload();
+        return;
+      }
       const blob = await shareCardBlob(canvas);
       const file = blob && typeof File !== "undefined"
         ? new File([blob], filename, { type: "image/png" }) : null;
-      try {
-        if (file && navigator.canShare?.({ files: [file] })) {
+      if (canShareCardFile(navigator, file)) {
+        try {
           await navigator.share({ files: [file], text,
             title: "My Blunder Atlas warrior personality" });
           status.textContent = "Shared — now ask them for theirs.";
-        } else if (navigator.share) {
-          await navigator.share({ text,
-            title: "My Blunder Atlas warrior personality" });
-          status.textContent = "Shared — now ask them for theirs.";
-        } else if (blob) {
-          downloadBlob(blob, filename);
-          status.textContent =
-            "Sharing isn't available here, so the PNG downloaded instead.";
-        } else {
-          status.textContent = text;
+          return;
+        } catch (err) {
+          if (err?.name === "AbortError") {
+            status.textContent =
+              "No worries — the card is here when you're ready.";
+            return;
+          }
+          /* fall through to copy/download below */
         }
-      } catch (err) {
-        if (err?.name === "AbortError") {
-          status.textContent = "No worries — the card is here when you're ready.";
-        } else if (blob) {
-          downloadBlob(blob, filename);
-          status.textContent = "Share hit a snag, so the PNG downloaded instead.";
-        } else status.textContent = text;
       }
+      /* Desktop without file sharing: a text-only share sheet would
+         lose the card, so copy the image for pasting, else download. */
+      await copyCardImageOrDownload();
+    });
+    copyImageBtn?.addEventListener("click", copyCardImageOrDownload);
+    $("copy-compare-link")?.addEventListener("click", async (event) => {
+      const btn = event.currentTarget;
+      try {
+        await navigator.clipboard.writeText(link);
+        status.textContent = "Compare link copied — send it to a friend.";
+        if (btn) {
+          const original = btn.textContent;
+          btn.textContent = "Copied ✓";
+          setTimeout(() => { btn.textContent = original; }, 2000);
+        }
+      } catch {
+        const input = $("compare-link");
+        input?.focus();
+        input?.select();
+        status.textContent =
+          `Copy didn't work here — the link is selected above, or copy it manually: ${link}`;
+      }
+    });
+    $("compare-link")?.addEventListener("click", (event) => {
+      event.currentTarget.select();
     });
     $("download-card")?.addEventListener("click", async () => {
       const blob = await shareCardBlob(canvas);
       if (blob) {
         downloadBlob(blob, filename);
         status.textContent = "PNG downloaded — post it anywhere.";
-      } else status.textContent = "PNG isn't available in this browser; copy the text instead.";
+      } else status.textContent = "PNG isn't available in this browser; copy the share text instead.";
     });
     $("copy-personality")?.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(text);
-        status.textContent = "Copied — paste it anywhere.";
+        status.textContent = "Share text copied — paste it anywhere.";
       } catch { status.textContent = text; }
     });
   }
@@ -3905,7 +4010,7 @@ if (typeof document !== "undefined") {
       ${options.deltaHtml || ""}
       ${coachCard(summary, principles, engine)}
       ${shareCardSection(archetype, funStats, summary.player,
-                          options.compareVs || compareVs)}
+                          options.compareVs || compareVs, summary.source)}
       ${funCard(funStats)}
       <div id="section-drills" class="dash-section" tabindex="-1"><div id="drills-slot">${drillCard()}</div></div>
       ${openingRepairCards(repairs)}
